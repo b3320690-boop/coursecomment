@@ -1,0 +1,25 @@
+# Firebase App Hosting 設定（Next.js）
+# 環境變數在 Firebase Console / apphosting secrets 設定，不要把真實值寫進 repo。
+runConfig:
+  minInstances: 0
+  maxInstances: 2
+env:
+  - variable: NEXT_PUBLIC_FIREBASE_API_KEY
+    secret: NEXT_PUBLIC_FIREBASE_API_KEY
+  - variable: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
+    secret: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
+  - variable: NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    secret: NEXT_PUBLIC_FIREBASE_PROJECT_ID
+  - variable: NEXT_PUBLIC_FIREBASE_APP_ID
+    secret: NEXT_PUBLIC_FIREBASE_APP_ID
+  - variable: NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
+    secret: NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
+  - variable: NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+    secret: NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+  - variable: NEXT_PUBLIC_TURNSTILE_SITE_KEY
+    secret: NEXT_PUBLIC_TURNSTILE_SITE_KEY
+# 建置時先產生課程目錄再 build（產生檔不進版控）。
+# TODO：連結 Firebase App Hosting 時驗證 scripts.buildCommand 格式與實際建置結果，
+# 若平台不支援此欄位，改在 Console 設定 build command 為 npm run build:catalog。
+scripts:
+  buildCommand: npm run build:catalog
