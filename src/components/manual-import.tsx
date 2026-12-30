@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MANUAL_IMPORT_DRAFT_KEY, saveDraft, loadDraft, clearDraft, formatDraftTime,
 } from "@/lib/drafts";
-import type { Course, ExternalScore, ExternalScoreStatus } from "@/lib/types";
+import { deptLabel, type Course, ExternalScore, ExternalScoreStatus } from "@/lib/types";
 import {
   parseManualImport, matchCourses, autoMatch, externalScoreKey, computeAutoPush,
   buildCourseIndex, searchCourses,
@@ -154,11 +154,11 @@ const DraftCard = memo(function DraftCard({
         <option value="">待對應（不顯示在課程頁）</option>
         {matches.map((m) => (
           <option key={m.course.id} value={m.course.id}>
-            {m.course.nameZh}・{m.course.teacher}・{m.course.dept}・開課 {m.course.semesters?.join("/") ?? m.course.semester ?? "—"}（{m.reason}）
+            {m.course.nameZh}・{m.course.teacher}・{deptLabel(m.course)}・開課 {m.course.semesters?.join("/") ?? m.course.semester ?? "—"}（{m.reason}）
           </option>
         ))}
         {selected && !matches.some((m) => m.course.id === selected.id) && (
-          <option value={selected.id}>{selected.nameZh}・{selected.teacher}・{selected.dept}（手動選擇）</option>
+          <option value={selected.id}>{selected.nameZh}・{selected.teacher}・{deptLabel(selected)}（手動選擇）</option>
         )}
       </select>
       <label>手動搜尋選課</label>
@@ -167,7 +167,7 @@ const DraftCard = memo(function DraftCard({
       {searchResults.map((c) => (
         <p key={c.id} className="small">
           <button className="text-btn" onClick={() => { onUpdate(index, { courseId: c.id }); setSearch(""); }}>
-            選 {c.nameZh}・{c.teacher}・{c.dept}・最近開課 {c.semester ?? "—"}
+            選 {c.nameZh}・{c.teacher}・{deptLabel(c)}・最近開課 {c.semester ?? "—"}
           </button>
         </p>
       ))}
@@ -353,12 +353,12 @@ const ExistingList = memo(function ExistingList({
                 <option value="">待對應（不公開、不計入平均）</option>
                 {matches.map((m) => (
                   <option key={m.course.id} value={m.course.id}>
-                    {m.course.nameZh}・{m.course.teacher}・{m.course.dept}・開課 {m.course.semesters?.join("/") ?? m.course.semester ?? "—"}（{m.reason}）
+                    {m.course.nameZh}・{m.course.teacher}・{deptLabel(m.course)}・開課 {m.course.semesters?.join("/") ?? m.course.semester ?? "—"}（{m.reason}）
                   </option>
                 ))}
                 {selectedCourse && !matches.some((m) => m.course.id === selectedCourse.id) && (
                   <option value={selectedCourse.id}>
-                    {selectedCourse.nameZh}・{selectedCourse.teacher}・{selectedCourse.dept}（目前對應）
+                    {selectedCourse.nameZh}・{selectedCourse.teacher}・{deptLabel(selectedCourse)}（目前對應）
                   </option>
                 )}
               </select>
@@ -369,7 +369,7 @@ const ExistingList = memo(function ExistingList({
                 <p key={c.id} className="small">
                   <button className="text-btn"
                     onClick={() => { setForm({ ...form, courseId: c.id, courseName: c.nameZh, teacher: c.teacher }); setSearch(""); }}>
-                    選 {c.nameZh}・{c.teacher}・{c.dept}・最近開課 {c.semester ?? "—"}
+                    選 {c.nameZh}・{c.teacher}・{deptLabel(c)}・最近開課 {c.semester ?? "—"}
                   </button>
                 </p>
               ))}

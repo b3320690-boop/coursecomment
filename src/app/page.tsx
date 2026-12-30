@@ -17,7 +17,7 @@ export default function Home() {
 
   const results = useMemo(() => {
     const kw = q.trim();
-    return kw ? data.courses.filter((c) => (c.nameZh + c.teacher + c.dept).includes(kw)).slice(0, 20) : [];
+    return kw ? data.courses.filter((c) => (c.nameZh + c.teacher + (c.depts ?? [c.dept]).join("")).includes(kw)).slice(0, 20) : [];
   }, [data.courses, q]);
   // 免費版即時計算：熱門課程由站內評價 + 外部參考合併筆數/分數算（無快照）
   const hot = useMemo(() => [...byCourse.entries()]

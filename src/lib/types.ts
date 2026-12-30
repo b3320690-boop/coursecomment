@@ -1,6 +1,8 @@
 export interface Course {
   id: string; // 代表班別的舊 id（dept|courseNo|teacher）；同課不同班別已合併，舊 id 見 catalog aliases
-  dept: string;
+  dept: string; // 代表開課單位（最近學期/開課最多者）
+  depts?: string[]; // 跨系併班合併後的所有開課單位（只有一個時省略）
+  compulsoryMixed?: boolean; // 部分單位必修、部分選修
   courseNo: string; // 代表課號（最近學期班別）
   courseNos?: string[]; // 合併的所有班別課號（只有一個時省略）
   nameZh: string;
@@ -20,6 +22,11 @@ export interface Course {
   capacity?: number | null;
   enrolled?: number | null;
   remaining?: number | null;
+}
+
+/** 開課單位顯示：跨系併班合併後列出所有單位。 */
+export function deptLabel(c: Pick<Course, "dept" | "depts">): string {
+  return c.depts?.length ? c.depts.join("、") : c.dept;
 }
 
 export type ScoreKey = "sweet" | "easy" | "content" | "push";

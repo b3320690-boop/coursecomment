@@ -539,7 +539,7 @@ export function buildCourseIndex(courses: Course[]): CourseIndex {
         normTeacher, teacherSet: new Set(normTeacher),
         teacherParts: splitTeacherParts(course.teacher),
         semesters: new Set(course.semesters ?? []),
-        haystack: course.nameZh + course.teacher + course.dept,
+        haystack: course.nameZh + course.teacher + (course.depts ?? [course.dept]).join(""),
       };
     }),
   };

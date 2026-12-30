@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useAppData, toggleFav, toggleLike, reportReview } from "@/lib/store";
 import { aggregate, countLabel, fmt } from "@/lib/aggregate";
 import { ReviewCard, ScoreBadges, showToast } from "@/components/ui";
-import type { ExternalScore } from "@/lib/types";
+import { deptLabel, type ExternalScore } from "@/lib/types";
 import { loadExternalScoresForCourse } from "@/lib/externalScores";
 import { aggregateExternalScores } from "@/lib/manualImport";
 import { usePathParam } from "@/lib/routeParam";
@@ -37,7 +37,7 @@ export default function CoursePage() {
       <h1>{course.nameZh}</h1>
       <p className="muted">
         <a href={`/teachers/${encodeURIComponent(course.teacher)}/`} style={{ color: "#c2255c", fontWeight: 700 }}>{course.teacher}</a>
-        ・{course.dept}
+        ・{deptLabel(course)}
       </p>
       <div className="detail-layout">
       <div className="detail-side">
@@ -60,7 +60,7 @@ export default function CoursePage() {
       <details>
         <summary>課程資訊</summary>
         <p className="small">
-          課號 {course.courseNos?.join("、") ?? course.courseNo}・{course.credit ?? "—"} 學分・{course.compulsory ? "必修" : "選修"}
+          課號 {course.courseNos?.join("、") ?? course.courseNo}・{course.credit ?? "—"} 學分・{course.compulsoryMixed ? "部分單位必修" : course.compulsory ? "必修" : "選修"}
           {course.semesters?.length ? <>・開課學期 {course.semesters.join("、")}</> : course.semester && <>・學期 {course.semester}</>}
           {course.room && <>・教室 {course.room}</>}
           {course.english && <>・英語授課</>}

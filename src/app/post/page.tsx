@@ -6,7 +6,7 @@ import {
 import { useSearchParams } from "next/navigation";
 import { useAppData, upsertReview } from "@/lib/store";
 import type { Course, Review, ScoreKey } from "@/lib/types";
-import { SCORE_META } from "@/lib/types";
+import { SCORE_META, deptLabel } from "@/lib/types";
 import { useAuthState } from "@/lib/auth";
 import { findExistingReview } from "@/lib/account";
 import { checkClientRateLimit } from "@/lib/ratelimit";
@@ -181,7 +181,7 @@ function PostForm() {
   const pushSource: Review["pushSource"] = mode === "full" && !pushTouched ? "system" : "author";
 
   const candidates = q.trim()
-    ? data.courses.filter((c) => (c.nameZh + c.teacher + c.dept).includes(q.trim())).slice(0, 10) : [];
+    ? data.courses.filter((c) => (c.nameZh + c.teacher + (c.depts ?? [c.dept]).join("")).includes(q.trim())).slice(0, 10) : [];
 
   async function submit() {
     if (submitting) return;
@@ -270,7 +270,7 @@ function PostForm() {
       <h2>1. 選擇課程</h2>
       {course ? (
         <div className="card row between">
-          <span><b>{course.nameZh}</b><span className="muted">・{course.teacher}・{course.dept}</span></span>
+          <span><b>{course.nameZh}</b><span className="muted">・{course.teacher}・{deptLabel(course)}</span></span>
           {!editing && <button className="text-btn" onClick={() => setCourse(null)}>重選</button>}
         </div>
       ) : (
@@ -278,7 +278,7 @@ function PostForm() {
           <input placeholder="搜尋課名或老師…" value={q} onChange={(e) => setQ(e.target.value)} />
           {candidates.map((c) => (
             <div key={c.id} className="rank-row" onClick={() => setCourse(c)} style={{ cursor: "pointer", marginTop: 8 }}>
-              <span>{c.nameZh}<span className="muted small">・{c.teacher}・{c.dept}・最近開課 {c.semester ?? "—"}</span></span>
+              <span>{c.nameZh}<span className="muted small">・{c.teacher}・{deptLabel(c)}・最近開課 {c.semester ?? "—"}</span></span>
             </div>
           ))}
         </>

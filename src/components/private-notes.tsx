@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import type { Course, ExternalScore, PrivateNote } from "@/lib/types";
+import { deptLabel, type Course, ExternalScore, PrivateNote } from "@/lib/types";
 import {
   loadPrivateNotes, addPrivateNote, updatePrivateNote, deletePrivateNote,
 } from "@/lib/privateNotes";
@@ -209,7 +209,7 @@ export default function PrivateNotes({
           <p key={c.id} className="small">
             <button className="text-btn"
               onClick={() => { setAddCourseId(c.id); setAddSearch(`${c.nameZh}・${c.teacher}`); }}>
-              選 {c.nameZh}・{c.teacher}・{c.dept}・最近開課 {c.semester ?? "—"}
+              選 {c.nameZh}・{c.teacher}・{deptLabel(c)}・最近開課 {c.semester ?? "—"}
             </button>
           </p>
         ))}
@@ -336,7 +336,7 @@ export default function PrivateNotes({
                         <p key={c.id} className="small">
                           <button className="text-btn" disabled={!canEdit}
                             onClick={() => handleReassign(n, c)}>
-                            對應到 {c.nameZh}・{c.teacher}・{c.dept}・最近開課 {c.semester ?? "—"}
+                            對應到 {c.nameZh}・{c.teacher}・{deptLabel(c)}・最近開課 {c.semester ?? "—"}
                           </button>
                         </p>
                       ))}

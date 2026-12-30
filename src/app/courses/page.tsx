@@ -24,7 +24,7 @@ function AdvancedSearch() {
   // 桌機寬度預設展開篩選（左側欄）；手機維持收合
   useEffect(() => { if (window.innerWidth >= 1024) setFiltersOpen(true); }, []);
 
-  const depts = useMemo(() => [...new Set(data.courses.map((c) => c.dept))].sort(), [data.courses]);
+  const depts = useMemo(() => [...new Set(data.courses.flatMap((c) => c.depts ?? [c.dept]))].sort(), [data.courses]);
   const semesters = useMemo(() => [...new Set(data.courses.flatMap((c) => c.semesters ?? (c.semester ? [c.semester] : [])))].sort().reverse(), [data.courses]);
   // 一次遍歷建索引，只聚合有評價的課程；不再 9,515 門逐門 filter
   const byCourse = useMemo(
@@ -33,9 +33,9 @@ function AdvancedSearch() {
   );
 
   const list = useMemo(() => data.courses
-    .filter((c) => !q.trim() || (c.nameZh + (c.nameEn ?? "") + c.teacher + c.dept).includes(q.trim()))
-    .filter((c) => !dept || c.dept === dept)
-    .filter((c) => compulsory === "" || c.compulsory === (compulsory === "true"))
+    .filter((c) => !q.trim() || (c.nameZh + (c.nameEn ?? "") + c.teacher + (c.depts ?? [c.dept]).join("")).includes(q.trim()))
+    .filter((c) => !dept || (c.depts ?? [c.dept]).includes(dept))
+    .filter((c) => compulsory === "" || c.compulsoryMixed || c.compulsory === (compulsory === "true"))
     .filter((c) => !semester || (c.semesters ?? [c.semester]).includes(semester))
     .filter((c) => (Object.keys(min) as ScoreKey[]).every((k) => {
       if (!min[k]) return true;

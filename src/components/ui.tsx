@@ -22,7 +22,7 @@ export function ToastHost() {
   return msg ? <div className="toast" role="status">{msg}</div> : null;
 }
 import type { Aggregate, Course, Review } from "@/lib/types";
-import { SCORE_META } from "@/lib/types";
+import { SCORE_META, deptLabel } from "@/lib/types";
 import { countLabel, fmt } from "@/lib/aggregate";
 
 export function BottomNav() {
@@ -75,7 +75,7 @@ export function CourseCard({ course, a, fav, onFav }: { course: Course; a: Aggre
     <div className="card course-card">
       <a href={`/courses/${encodeURIComponent(course.id)}/`} className="course-main">
         <div className="course-name">{course.nameZh}</div>
-        <div className="muted">{course.teacher}・{course.dept}{course.semester ? `・最近開課 ${course.semester}` : ""}</div>
+        <div className="muted">{course.teacher}・{deptLabel(course)}{course.semester ? `・最近開課 ${course.semester}` : ""}</div>
         <ScoreBadges a={a} />
         <span className="muted small">{countLabel(a)}</span>
       </a>

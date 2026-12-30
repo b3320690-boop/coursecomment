@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * 課程目錄同步：抓非官方課程 API 全部學期（current + history），
- * 以 dept + 正規化課名 + teacher 跨學期聚合（同課不同班別/課號合併成一門，
- * 不同老師、不同系所仍分開），寫入 public/data/catalog.json
+ * 以正規化課名 + teacher 跨學期聚合（同課不同班別/課號、跨院選修與必修
+ * 併班上課的同課同老師不同系所都合併成一門，不同老師仍分開），
+ * 寫入 public/data/catalog.json
  * （CDN 提供、前端快取搜尋，不耗 Firestore 讀取）與 snapshot.json。
  * 所有開過的課都能搜尋/對應/評分，不只限目前學期。
  * 即時人數（capacity/enrolled/remaining）與教室只用目前學期資料；
@@ -62,9 +63,10 @@ async function main() {
     }
   }
 
-  // 聚合鍵：dept + 正規化課名 + 正規化老師組合。
-  // 同課不同班別（課號 GEPE211/GEPE211A/GEPE211B…）合併成一門，評價不分散；
-  // 不同老師（含合開 vs 單人）、不同系所的同名課仍是不同條目。
+  // 聚合鍵：正規化課名 + 正規化老師組合（不含 dept）。
+  // 同課不同班別（課號 GEPE211/GEPE211A/GEPE211B…）、跨院選修與必修併班
+  // （同課名同老師掛不同系所）都合併成一門，評價不分散；
+  // 不同老師（含合開 vs 單人）仍是不同條目。老師空白時保留 dept 避免誤併。
   // canonical id 沿用「代表班別」的舊 id（dept|courseNo|teacher）：
   // 未被合併的課程 id 完全不變；被併掉的舊 id 寫入 aliases 對照，
   // 前端把已存 reviews/externalScores/privateNotes/收藏的舊 courseId 解析回來。
@@ -77,10 +79,17 @@ async function main() {
       // 同一組老師順序不同（如張玉泉、張美濙、于松桓）視為同一條目。
       const teacher = [...new Set((r.teacher ?? "").split(/[,、]/).map((t) => t.trim()).filter(Boolean))].sort().join("、");
       const dept = r.dept ?? "";
-      const key = `${dept}|${normName(r.nameZh)}|${teacher}`;
+      const key = teacher ? `${normName(r.nameZh)}|${teacher}` : `${dept}|${normName(r.nameZh)}|`;
       const oldId = slug(`${dept}|${r.courseNo}|${teacher}`);
       let g = groups.get(key);
-      if (!g) { g = { dept, teacher, sections: new Map(), semesters: new Set(), tags: new Set(), latest: null, current: [] }; groups.set(key, g); }
+      if (!g) { g = { teacher, sections: new Map(), semesters: new Set(), tags: new Set(), latest: null, current: [], deptStats: new Map(), latestCompulsory: new Set() }; groups.set(key, g); }
+      let ds = g.deptStats.get(dept);
+      if (!ds) { ds = { semesters: new Set(), latestSem: sem }; g.deptStats.set(dept, ds); }
+      ds.semesters.add(sem);
+      if (sem >= ds.latestSem) ds.latestSem = sem;
+      // 必選修以最近學期紀錄判斷是否混合（部分單位必修、部分選修）
+      if (!g.latest || sem > g.latest.sem) g.latestCompulsory = new Set([r.compulsory ?? null]);
+      else if (sem === g.latest.sem) g.latestCompulsory.add(r.compulsory ?? null);
       g.semesters.add(sem);
       for (const t of r.tags ?? []) g.tags.add(t);
       let sec = g.sections.get(oldId);
@@ -113,7 +122,7 @@ async function main() {
   for (const g of groups.values()) {
     const claims = repClaims.get(g.rep.oldId);
     const keeper = [...claims].sort((a, b) => b.latest.sem.localeCompare(a.latest.sem) || b.semesters.size - a.semesters.size)[0];
-    g.id = g === keeper ? g.rep.oldId : slug(`${g.dept}|${normName(g.latest.r.nameZh)}|${g.teacher}`);
+    g.id = g === keeper ? g.rep.oldId : slug(`${normName(g.latest.r.nameZh)}|${g.teacher}`);
   }
   const canonicalIds = new Set([...groups.values()].map((g) => g.id));
   for (const g of groups.values()) {
@@ -123,16 +132,25 @@ async function main() {
       if (sec.oldId !== g.id && !canonicalIds.has(sec.oldId) && !(sec.oldId in aliases)) aliases[sec.oldId] = g.id;
     }
     const r = g.latest.r;
+    // 代表開課單位：最近學期有開者優先，其次開課學期最多，再字典序穩定
+    const deptEntries = [...g.deptStats.entries()].sort((a, b) =>
+      b[1].latestSem.localeCompare(a[1].latestSem) ||
+      b[1].semesters.size - a[1].semesters.size ||
+      a[0].localeCompare(b[0], "zh-Hant"));
+    const depts = deptEntries.map(([d]) => d).filter(Boolean);
     const course = {
       id: g.id,
-      dept: g.dept,
+      dept: depts[0] ?? "",
+      depts: depts.length > 1 ? depts : undefined,
       courseNo: rep.courseNo,
       courseNos: [...new Set([...g.sections.values()].map((s) => s.courseNo).filter(Boolean))].sort(),
       nameZh: r.nameZh ?? "",
       nameEn: r.nameEn || undefined,
       teacher: g.teacher,
       credit: r.credit != null && r.credit !== "" ? Number(r.credit) : null,
-      compulsory: r.compulsory ?? null,
+      // 任一單位必修就標必修；混合時另標 compulsoryMixed，課程頁顯示「部分單位必修」
+      compulsory: g.latestCompulsory.has(true) ? true : (r.compulsory ?? null),
+      compulsoryMixed: g.latestCompulsory.has(true) && g.latestCompulsory.has(false) ? true : undefined,
       semester: g.latest.sem,
       semesters: [...g.semesters].sort(),
       // 英語授課：最近學期任一班別為英語授課即標示
