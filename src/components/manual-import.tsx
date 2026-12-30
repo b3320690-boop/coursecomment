@@ -56,9 +56,17 @@ export default function ManualImport({
       courseId: autoMatch(matchCourses(c, courses))?.id ?? null,
       search: "",
     })));
-    setMessage(candidates.length
-      ? `解析出 ${candidates.length} 筆候選，請逐筆確認課程對應與分數後再儲存。原文不會被保存。`
-      : "沒有解析出課程與分數，請確認貼上內容包含課名與甜/涼/推薦分數。");
+    if (!candidates.length) {
+      setMessage("沒有解析出課程與分數，請確認貼上內容包含課名與甜/涼/推薦分數（支援「推薦程度：5/5」「甜度 5/5」等寫法）。");
+      return;
+    }
+    const missingCount = candidates.filter((c) => c.sweet == null || c.cool == null || c.push == null).length;
+    const noTeacher = candidates.filter((c) => !c.teacher).length;
+    setMessage(
+      `解析出 ${candidates.length} 門課，請逐筆確認課程對應與分數後再儲存。原文不會被保存。` +
+      (missingCount ? `其中 ${missingCount} 門有分數留空（文章沒寫就不猜，可手動補）。` : "") +
+      (noTeacher ? `${noTeacher} 門未辨識到老師。` : "")
+    );
   }
 
   function updateDraft(i: number, patch: Partial<Draft>) {
@@ -115,7 +123,7 @@ export default function ManualImport({
       </p>
       <label>文章文字（僅供解析，不會保存）</label>
       <textarea rows={8} value={text} onChange={(e) => setText(e.target.value)}
-        placeholder={"例如：\n傅安德 醫學學術英文表達\n甜度 5/5 涼度 4.5/5 推薦度 5/5"} />
+        placeholder={"例如：\n傅安德 醫學學術英文表達\n甜度 5/5 涼度 4.5/5 推薦度 5/5\n\n或整篇心得文也可以：\n台灣海岸環境 曾以帆\n修課成績：A+\n推薦程度：5/5\n（心得段落會自動跳過）"} />
       <div className="grid2">
         <div>
           <label>來源連結（選填）</label>

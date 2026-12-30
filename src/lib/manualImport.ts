@@ -32,7 +32,8 @@ type ScoreField = "sweet" | "cool" | "push";
 const LABELS: { field: ScoreField; pattern: string }[] = [
   { field: "sweet", pattern: "甜度|甜" },
   { field: "cool", pattern: "涼度|輕鬆度|涼" },
-  { field: "push", pattern: "推薦度|推薦指數|推薦|總評|整體|推" },
+  // 「推薦程度：5/5」「推薦：4分」「推：4.5」都要能抓
+  { field: "push", pattern: "推薦程度|推薦指數|推薦分數|推薦度|推薦|總評|整體評價|整體|推" },
 ];
 
 /** 全形數字/標點轉半形，方便解析。 */
@@ -66,7 +67,7 @@ function findScoreHits(text: string): ScoreHit[] {
   for (const { field, pattern } of LABELS) {
     // 數字型：甜度 5/5、涼:4.5、推薦度5分、推 4.5顆星
     const numRe = new RegExp(
-      `(?:${pattern})\\s*[:：]?\\s*(\\d+(?:\\.\\d+)?)\\s*(?:/\\s*5|分|顆星|星)?`,
+      `(?:${pattern})\\s*(?:是|為)?\\s*[:：]?\\s*(\\d+(?:\\.\\d+)?)\\s*(?:/\\s*5|分|顆星|星)?`,
       "g"
     );
     for (const m of text.matchAll(numRe)) {
@@ -83,12 +84,20 @@ function findScoreHits(text: string): ScoreHit[] {
       hits.push({ field, value, start: m.index, end: m.index + m[0].length });
     }
   }
+  // 無標籤、單獨一行的星號視為推薦程度，如「★★★★☆」
+  for (const m of text.matchAll(/(?:^|\n)[ \t]*([★☆]{2,5}(?:\.5)?)[ \t]*(?=\n|$)/g)) {
+    const filled = (m[1].match(/★/g) ?? []).length;
+    const value = clampScore(filled + (m[1].includes(".5") ? 0.5 : 0));
+    if (value == null) continue;
+    const start = m.index + m[0].indexOf(m[1]);
+    hits.push({ field: "push", value, start, end: start + m[1].length });
+  }
   // 同位置重複（例如「甜度」同時被「甜」命中）只留最長者
   hits.sort((a, b) => a.start - b.start || b.end - a.end);
   const deduped: ScoreHit[] = [];
   for (const h of hits) {
     const prev = deduped[deduped.length - 1];
-    if (prev && h.start < prev.end && h.field === prev.field) continue;
+    if (prev && h.start < prev.end) continue;
     deduped.push(h);
   }
   return deduped;
@@ -111,7 +120,27 @@ function clusterHits(hits: ScoreHit[]): ScoreHit[][] {
 }
 
 const NOISE_RE =
-  /^(心得|分享|修課心得|選課心得|課程心得|上課方式|評分方式|給分|出席|作業|報告|考試|點名|適合|標籤|總結|結論|補充|注意|推薦給|課程內容|內容|方式|其他|ps|p\.s)/i;
+  /^(心得|分享|修課心得|選課心得|課程心得|上課方式|評分方式|給分|出席|作業|報告|考試|點名|適合|標籤|總結|結論|補充|注意|推薦給|課程內容|內容|方式|修課成績|成績|學期|年級|ps|p\.s)/i;
+
+/** 分類標題行，如「一、博雅」「二、跨院」「三、其他」「通識」「跨院選修」。 */
+const CATEGORY_RE =
+  /^([一二三四五六七八九十]+、|第[一二三四五六七八九十\d]+[類部分])|^（?(博雅|通識|跨院|跨院選修|系必修|系選修|必修|選修|體育|其他|研究所|大學部)）?[:：]?$/;
+
+/** 是否像課名標題行（短、無句讀），心得句子不算。 */
+function looksLikeHeader(line: string): boolean {
+  if (line.length < 2 || line.length > 40) return false;
+  if (NOISE_RE.test(line) || CATEGORY_RE.test(line)) return false;
+  if (/[。，！？；…]/.test(line)) return false;
+  if (/^[-—_=~*]+$/.test(line)) return false; // 分隔線
+  return true;
+}
+
+/** 是否像老師名：2–4 個中文字，或多位老師以「、」分隔。 */
+function looksLikeTeacher(s: string): boolean {
+  const t = s.replace(/^(老師|教授)/, "").replace(/(老師|教授)$/, "").trim();
+  if (!t) return false;
+  return t.split("、").every((p) => /^[\u4e00-\u9fff]{2,4}$/.test(p.trim()));
+}
 
 function cleanHeaderLine(line: string): string {
   return line
@@ -137,22 +166,50 @@ function guessCourseTeacher(
     };
   }
 
-  const lines = segment
-    .split("\n")
-    .map(cleanHeaderLine)
-    .filter((l) => l.length >= 2 && l.length <= 40 && !NOISE_RE.test(l));
-  const header = lines[lines.length - 1] ?? "";
+  // 從分數往回找標題行：跳過「修課成績：A+」、分類標題、分隔線與心得句子，
+  // 第一個像標題的行就是這門課的標題（心得在分數之後，不會被誤抓）。
+  const lines = segment.split("\n").map(cleanHeaderLine);
+  let header = "";
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (looksLikeHeader(lines[i])) { header = lines[i]; break; }
+  }
   if (!header) return { courseName: "", teacher: "", headerHint: "" };
 
   // 「傅安德老師的醫學學術英文表達」
   let m = header.match(/^(.{2,5}?)(?:老師|教授)的(.+)$/);
   if (m) return { teacher: m[1].trim(), courseName: m[2].trim(), headerHint: header };
   // 「醫學學術英文表達(傅安德)」「醫學學術英文表達 - 傅安德」「醫學學術英文表達/傅安德」
-  m = header.match(/^(.+?)\s*(?:\((.{2,6})\)|[-/—]\s*(.{2,6}))$/);
-  if (m) return { courseName: m[1].trim(), teacher: (m[2] ?? m[3]).trim(), headerHint: header };
-  // 「傅安德 醫學學術英文表達」：首詞 2–4 個中文字視為老師名
-  m = header.match(/^([\u4e00-\u9fff]{2,4})\s+(.+)$/);
-  if (m && m[2].length >= 3) return { teacher: m[1], courseName: m[2].trim(), headerHint: header };
+  // 老師可多位以「、」分隔；括號內若不是人名（如「(二)」「(碩)」）視為課名的一部分
+  m = header.match(/^(.+?)\s*(?:\(([^)]{2,20})\)|[-/—]\s*(.{2,20}))$/);
+  if (m && looksLikeTeacher(m[2] ?? m[3])) {
+    return { courseName: m[1].trim(), teacher: (m[2] ?? m[3]).trim(), headerHint: header };
+  }
+  // 空格分隔，兩種順序都支援：
+  // 「台灣海岸環境 曾以帆」「現今科技與社會 張玉泉、張美濙、于松桓」（課名 老師）
+  // 「傅安德 醫學學術英文表達」（老師 課名）
+  const tokens = header.split(/\s+/).filter(Boolean);
+  if (tokens.length >= 2) {
+    const last = tokens[tokens.length - 1];
+    // 「資產管理運作實務 (碩)封之遠」：括號標記屬於課名，老師在括號後
+    const parenTeacher = last.match(/^(\([^)]+\))([\u4e00-\u9fff]{2,4})$/);
+    if (parenTeacher) {
+      return {
+        courseName: tokens.slice(0, -1).join(" ") + parenTeacher[1],
+        teacher: parenTeacher[2],
+        headerHint: header,
+      };
+    }
+    if (looksLikeTeacher(last) && tokens.slice(0, -1).join("").length >= 3) {
+      return {
+        courseName: tokens.slice(0, -1).join(" "),
+        teacher: last.replace(/(老師|教授)$/, "").trim(),
+        headerHint: header,
+      };
+    }
+    if (looksLikeTeacher(tokens[0]) && tokens.slice(1).join("").length >= 3) {
+      return { teacher: tokens[0], courseName: tokens.slice(1).join(" "), headerHint: header };
+    }
+  }
   // 只有課名
   return { courseName: header, teacher: "", headerHint: header };
 }
