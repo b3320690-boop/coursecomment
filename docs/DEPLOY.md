@@ -26,40 +26,43 @@ Authentication 做學校信箱登入。全部使用 Firebase 免費（Spark）�
 - Hosting：不需在 Console 先建立，第一次 `firebase deploy` 會自動建立預設站台。
 
 ## 3. 設定環境變數
-複製 `.env.example` 為 `.env.local`，填入 Web 設定：
-- NEXT_PUBLIC_FIREBASE_API_KEY
-- NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
-- NEXT_PUBLIC_FIREBASE_PROJECT_ID
-- NEXT_PUBLIC_FIREBASE_APP_ID
-- NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
-- NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+公開 Web 設定已放在 `.env.production`（專案 coursecomment-c8a32），可提交到 repo，
+GitHub Actions 建置時自動讀取，不需再設 NEXT_PUBLIC_FIREBASE_* Variables。
+本機開發可複製 `.env.example` 為 `.env.local` 覆寫；不要把 `.env.local` 提交到 repo。
+`.firebaserc` 已指定 default project 為 coursecomment-c8a32。
 
-靜態網站的設定值會打包進前端程式（公開值）。不要把 `.env.local` 提交到 repo。
+靜態網站的設定值會打包進前端程式（公開值），不是私鑰。
 
-## 4. 建置與部署
+## 4. 部署方式：GitHub Actions（主要）
+Hosting 部署走 GitHub Actions，本機 `firebase deploy` 在 Muse 環境會因每個檔案
+上傳都觸發核准卡而失敗，僅建議在自己電腦上用：
 ```bash
 npm install
-npm i -g firebase-tools
-firebase login
-firebase use <your-project-id>
 npm run build:catalog   # 同步課程目錄 + 靜態輸出到 out/
 firebase deploy --only hosting,firestore:rules,firestore:indexes
 ```
-部署完成會給 Hosting 網址（https://<project-id>.web.app）。
+Firestore rules/indexes 已部署；之後若修改 rules/indexes，需在本機或另加 workflow 部署。
+部署完成 Hosting 網址為 https://coursecomment-c8a32.web.app 。
 
 注意：`firebase.json` 只包含 hosting 與 firestore，不部署 functions / apphosting；
 `functions/` 與 `apphosting.yaml` 保留僅供日後升級 Blaze 參考。
 
-## 5. 每日自動同步與部署（GitHub Actions）
+## 5. GitHub Actions 設定（專案擁有者本人操作一次）
 workflow 內容在 `docs/github-workflow-catalog-sync.yml`。GitHub App 無 workflows
-寫入權限，請手動把該檔放到 repo 的 `.github/workflows/catalog-sync.yml`
-（GitHub 網頁新增檔案貼上內容即可），並在 repo Settings 設定：
-- Secrets：`FIREBASE_SERVICE_ACCOUNT`（Firebase Console → 專案設定 → 服務帳戶
-  產生私密金鑰 JSON，整段貼上；此為機密，不要寫進 repo）
-- Variables：`NEXT_PUBLIC_FIREBASE_*` 六個公開 Web 設定值
+寫入權限，請手動完成以下三步：
 
-之後每日台灣 09:10 自動同步課程目錄、建置並部署 Hosting；也可手動觸發。
-未設定 Variables 時 workflow 只建置檢查、不部署。
+1. 建立 workflow 檔：到 GitHub repo `b3320690-boop/coursecomment`，點
+   **Add file → Create new file**，檔名輸入 `.github/workflows/catalog-sync.yml`，
+   把 `docs/github-workflow-catalog-sync.yml` 的完整內容貼上，Commit 到 main。
+2. 產生服務帳戶金鑰：Firebase Console → 左上角齒輪 **專案設定** → **服務帳戶**
+   分頁 → **產生新的私密金鑰**，下載 JSON 檔（機密，不要寫進 repo、不要外傳）。
+3. 新增 secret：GitHub repo → **Settings → Secrets and variables → Actions** →
+   **New repository secret**，Name 填 `FIREBASE_SERVICE_ACCOUNT`，
+   Secret 貼上 JSON 檔的完整內容，儲存。
+
+完成後 workflow 會在 push 到 main、每日台灣 09:10、以及手動觸發
+（Actions 分頁 → 選 workflow → Run workflow）時，同步課程目錄、建置並部署
+Hosting。首次設定完可先手動 Run workflow 一次驗證部署成功。
 
 ## 6. 管理員建立
 管理後台需 admins 文件：用管理員學校信箱登入一次後，在 Firebase Console 的
