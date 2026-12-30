@@ -1,6 +1,26 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
+
+export function showToast(message: string) {
+  window.dispatchEvent(new CustomEvent("hktt-toast", { detail: message }));
+}
+
+export function ToastHost() {
+  const [msg, setMsg] = useState("");
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const onToast = (e: Event) => {
+      setMsg((e as CustomEvent<string>).detail);
+      clearTimeout(timer);
+      timer = setTimeout(() => setMsg(""), 2400);
+    };
+    window.addEventListener("hktt-toast", onToast);
+    return () => { window.removeEventListener("hktt-toast", onToast); clearTimeout(timer); };
+  }, []);
+  return msg ? <div className="toast" role="status">{msg}</div> : null;
+}
 import type { Aggregate, Course, Review } from "@/lib/types";
 import { SCORE_META } from "@/lib/types";
 import { fmt } from "@/lib/aggregate";
@@ -61,7 +81,8 @@ export function CourseCard({ course, a, fav, onFav }: { course: Course; a: Aggre
       <div className="push-score">
         <div className="push-num">{fmt(a.push)}</div>
         <div className="muted small">推</div>
-        <button className="icon-btn" onClick={onFav} aria-label="收藏">{fav ? "★" : "☆"}</button>
+        <button className="icon-btn" aria-pressed={fav} aria-label="收藏"
+          onClick={() => { onFav(); showToast(fav ? "已取消收藏" : "★ 已加入收藏"); }}>{fav ? "★" : "☆"}</button>
       </div>
     </div>
   );
@@ -105,8 +126,10 @@ export function ReviewCard({ r, liked, reported, onLike, onReport }: {
         {r.tags.map((t) => <span key={t} className="chip">#{t}</span>)}
       </div>
       <div className="row gap">
-        <button className="text-btn" onClick={onLike}>{liked ? "♥" : "♡"} {r.likes}</button>
-        <button className="text-btn muted" onClick={onReport} disabled={reported}>{reported ? "已檢舉" : "檢舉"}</button>
+        <button className={liked ? "text-btn liked" : "text-btn"} aria-pressed={liked}
+          onClick={() => { onLike(); showToast(liked ? "已取消按讚" : "♥ 已按讚"); }}>{liked ? "♥" : "♡"} {r.likes}</button>
+        <button className="text-btn muted" disabled={reported}
+          onClick={onReport}>{reported ? "已檢舉" : "檢舉"}</button>
       </div>
     </article>
   );

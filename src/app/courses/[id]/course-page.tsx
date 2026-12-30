@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAppData, toggleFav, toggleLike, reportReview } from "@/lib/store";
 import { aggregate, fmt } from "@/lib/aggregate";
-import { ReviewCard, ScoreBadges } from "@/components/ui";
+import { ReviewCard, ScoreBadges, showToast } from "@/components/ui";
 import type { ExternalScore } from "@/lib/types";
 import { loadExternalScoresForCourse } from "@/lib/externalScores";
 import { aggregateExternalScores } from "@/lib/manualImport";
@@ -46,7 +46,7 @@ export default function CoursePage() {
         <div className="push-score">
           <div className="push-num">{fmt(a.push)}</div>
           <div className="muted small">推</div>
-          <button className="icon-btn" onClick={() => { toggleFav(course.id); data.refresh(); }} aria-label="收藏">
+          <button className="icon-btn" onClick={() => { toggleFav(course.id); data.refresh(); showToast(data.favs.has(course.id) ? "已取消收藏" : "★ 已加入收藏"); }} aria-label="收藏">
             {data.favs.has(course.id) ? "★" : "☆"}
           </button>
         </div>
@@ -92,7 +92,7 @@ export default function CoursePage() {
           onLike={async () => { await toggleLike(r, data.reviews, data.likes.has(r.id)); data.refresh(); }}
           onReport={async () => {
             const reason = prompt("檢舉原因（人身攻擊／公布個資／不實或灌水／廣告／其他）", "其他");
-            if (reason != null) { await reportReview(r, data.reviews, reason); data.refresh(); }
+            if (reason != null) { await reportReview(r, data.reviews, reason); data.refresh(); showToast("已送出檢舉，謝謝你"); }
           }} />
       ))}
       {shown < reviews.length && <button className="btn secondary" onClick={() => setShown(shown + PAGE)}>載入更多評價</button>}

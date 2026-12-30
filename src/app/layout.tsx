@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { BottomNav, TopNav } from "@/components/ui";
+import { BottomNav, TopNav, ToastHost } from "@/components/ui";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -16,7 +16,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <footer className="footer muted small">
           課程資料來源為非官方課程 API 靜態 JSON，非國立中山大學官方網站；實際開課資訊以學校選課系統為準。
         </footer>
-        <BottomNav />
+        <BottomNav /><ToastHost />
       </body>
     </html>
   );

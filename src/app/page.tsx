@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useAppData, toggleFav, toggleLike, reportReview } from "@/lib/store";
 import { aggregate, hotScore } from "@/lib/aggregate";
-import { CourseCard, ReviewCard } from "@/components/ui";
+import { CourseCard, ReviewCard, showToast } from "@/components/ui";
 
 export default function Home() {
   const data = useAppData();
@@ -67,7 +67,7 @@ export default function Home() {
           </p>
           <ReviewCard r={r} liked={data.likes.has(r.id)} reported={data.reports.has(r.id)}
             onLike={async () => { await toggleLike(r, data.reviews, data.likes.has(r.id)); data.refresh(); }}
-            onReport={async () => { await reportReview(r, data.reviews, "其他"); data.refresh(); }} />
+            onReport={async () => { await reportReview(r, data.reviews, "其他"); data.refresh(); showToast("已送出檢舉，謝謝你"); }} />
         </div>
       ))}
       </div>

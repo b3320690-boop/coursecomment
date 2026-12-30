@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useAppData, deleteReview, toggleLike, reportReview } from "@/lib/store";
 import { useAuthState, signOutUser } from "@/lib/auth";
 import { isMine, mergeDeviceDataToAccount } from "@/lib/account";
-import { ReviewCard } from "@/components/ui";
+import { ReviewCard, showToast } from "@/components/ui";
 
 export default function MyPage() {
   const data = useAppData();
@@ -48,7 +48,7 @@ export default function MyPage() {
           </p>
           <ReviewCard r={r} liked={data.likes.has(r.id)} reported={data.reports.has(r.id)}
             onLike={async () => { await toggleLike(r, data.reviews, data.likes.has(r.id)); data.refresh(); }}
-            onReport={async () => { await reportReview(r, data.reviews, "其他"); data.refresh(); }} />
+            onReport={async () => { await reportReview(r, data.reviews, "其他"); data.refresh(); showToast("已送出檢舉，謝謝你"); }} />
           <p className="row gap">
             <Link className="btn secondary" href={`/post?edit=${r.id}`}>編輯</Link>
             <button className="btn secondary" onClick={async () => {

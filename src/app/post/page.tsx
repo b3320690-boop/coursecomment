@@ -42,6 +42,8 @@ function PostForm() {
   const [tags, setTags] = useState("");
   const [checks, setChecks] = useState({ homework: false, report: false, exam: false, attendance: false, group: false });
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [done, setDone] = useState<Course | null>(null);
 
   const editing = editId ? data.reviews.find((r) => r.id === editId) : undefined;
 
@@ -74,6 +76,8 @@ function PostForm() {
     ? data.courses.filter((c) => (c.nameZh + c.teacher + c.dept).includes(q.trim())).slice(0, 10) : [];
 
   async function submit() {
+    if (submitting) return;
+    setError("");
     if (!course) return setError("請先選擇課程");
     if (identity === "nickname" && !nickname.trim()) return setError("請填暱稱，或改選匿名");
     if (mode === "quick" && scores.push == null) return setError("快速評分請填推分");
@@ -101,9 +105,31 @@ function PostForm() {
       likes: existing?.likes ?? 0, reportCount: existing?.reportCount ?? 0,
       deviceId: data.device, ownerUid: auth.user?.uid ?? existing?.ownerUid ?? null, createdAt: existing?.createdAt ?? now, updatedAt: now,
     };
-    await upsertReview(review, data.reviews);
-    // 課程頁是靜態殼頁，整頁跳轉讓 Firebase Hosting rewrite 處理
-    window.location.assign(`/courses/${encodeURIComponent(course.id)}/`);
+    setSubmitting(true);
+    try {
+      await upsertReview(review, data.reviews);
+      setDone(course);
+      window.scrollTo({ top: 0 });
+    } catch {
+      setError("送出失敗，評價還沒有上架。請檢查網路後再按一次送出。");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (done) {
+    return (
+      <div className="form-narrow success-box" role="status">
+        <div className="success-check" aria-hidden="true">✓</div>
+        <h1>{editing ? "修改已儲存！" : "評分已上架！"}</h1>
+        <p>你對<b>「{done.nameZh}」</b>（{done.teacher}）的評價已經成功送出，其他同學現在就能看到了。</p>
+        <div className="row wrap gap" style={{ justifyContent: "center", marginTop: 20 }}>
+          <a className="btn" href={`/courses/${encodeURIComponent(done.id)}/`}>查看課程頁</a>
+          <a className="btn secondary" href="/post">再評一門課</a>
+          <a className="btn secondary" href="/">回首頁</a>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -175,10 +201,11 @@ function PostForm() {
       {auth.user
         ? <p className="small muted">已登入 {auth.user.email}，評價將以帳號認定（一帳號一門課一則）。</p>
         : <p className="small muted">未登入以這台裝置認定（一裝置一門課一則），登入後可認領。</p>}
-      {error && <p style={{ color: "#c92a2a", fontWeight: 700 }}>{error}</p>}
-      <button className="btn" onClick={submit} style={{ width: "100%", marginTop: 16 }}>
-        {editing ? "儲存修改" : "送出評價（直接上架）"}
+      {error && <p className="error-box" role="alert">{error}</p>}
+      <button className="btn" onClick={submit} disabled={submitting} style={{ width: "100%", marginTop: 16, padding: "16px 20px", fontSize: 18 }}>
+        {submitting ? "送出中…請稍候" : editing ? "儲存修改" : "送出評價（直接上架）"}
       </button>
+      {submitting && <p className="small muted" style={{ textAlign: "center" }}>正在上架你的評價，不要重複點擊或關閉頁面。</p>}
     </div>
   );
 }
