@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MANUAL_IMPORT_DRAFT_KEY, saveDraft, loadDraft, clearDraft, formatDraftTime,
 } from "@/lib/drafts";
-import type { Course, ExternalScore } from "@/lib/types";
+import type { Course, ExternalScore, ExternalScoreStatus } from "@/lib/types";
 import {
   parseManualImport, matchCourses, autoMatch, externalScoreKey,
   buildCourseIndex, searchCourses,
@@ -11,8 +11,10 @@ import {
 } from "@/lib/manualImport";
 import {
   loadExternalScores, saveExternalScores, setExternalScoreStatus, deleteExternalScore,
+  updateExternalScore,
 } from "@/lib/externalScores";
-import { loadPrivateNotes, savePrivateNotes } from "@/lib/privateNotes";
+import { loadPrivateNotes, savePrivateNotes, updatePrivateNote } from "@/lib/privateNotes";
+import { findMatchingNotes, syncPatch, resolveEditedStatus } from "@/lib/importSync";
 import type { PrivateNote } from "@/lib/types";
 
 interface Draft extends ImportCandidate {
@@ -139,55 +141,297 @@ const DraftCard = memo(function DraftCard({
   );
 });
 
-/** 已匯入清單（memo）：在上方打字時不跟著重 render。 */
+interface EditForm {
+  courseId: string | null;
+  courseName: string;
+  teacher: string;
+  sweet: number | null;
+  cool: number | null;
+  content: number | null;
+  push: number | null;
+  semester: string;
+  sourceUrl: string;
+  sourceLabel: string;
+  status: ExternalScoreStatus;
+}
+
+/**
+ * 已匯入清單：可篩選（待對應置頂標示）、每筆可完整編輯
+ * （補/改對應課程、分數、學期、來源、狀態），儲存同步私人筆記，
+ * 前台平均/排行榜快取失效即時反映。所有操作都有回饋訊息，不會沒反應。
+ */
 const ExistingList = memo(function ExistingList({
-  existing, canEdit, onChanged,
+  existing, existingNotes, courseIndex, canEdit, onChanged,
 }: {
   existing: ExternalScore[];
+  existingNotes: PrivateNote[];
+  courseIndex: CourseIndex;
   canEdit: boolean;
   onChanged: () => Promise<void>;
 }) {
+  const [filter, setFilter] = useState<"all" | ExternalScoreStatus>("all");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState<EditForm | null>(null);
+  const [search, setSearch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const debouncedSearch = useDebounced(search);
+  const searchResults = useMemo(
+    () => searchCourses(courseIndex, debouncedSearch, 8),
+    [courseIndex, debouncedSearch]
+  );
+  const pendingCount = existing.filter((s) => s.status === "pending" || !s.courseId).length;
+  const visible = useMemo(() => {
+    const list = existing.filter((s) =>
+      filter === "all" ? true
+        : filter === "pending" ? (s.status === "pending" || !s.courseId)
+        : s.status === filter);
+    // 待對應置頂，方便先補齊
+    return [...list].sort((a, b) =>
+      Number(b.status === "pending" || !b.courseId) - Number(a.status === "pending" || !a.courseId));
+  }, [existing, filter]);
+  const editing = existing.find((s) => s.id === editingId) ?? null;
+  const matches = useMemo(
+    () => editing && form
+      ? matchCourses({ courseName: form.courseName, teacher: form.teacher, semester: form.semester || undefined }, courseIndex)
+      : [],
+    [editing, form?.courseName, form?.teacher, form?.semester, courseIndex] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const selectedCourse = form?.courseId ? courseIndex.byId.get(form.courseId) : undefined;
+
+  function startEdit(s: ExternalScore) {
+    setEditingId(s.id);
+    setSearch("");
+    setFeedback(null);
+    setForm({
+      courseId: s.courseId, courseName: s.courseName, teacher: s.teacher,
+      sweet: s.sweet, cool: s.cool, content: s.content ?? null, push: s.push,
+      semester: s.semester ?? "", sourceUrl: s.sourceUrl ?? "",
+      sourceLabel: s.sourceLabel, status: s.status,
+    });
+  }
+
+  async function run(action: () => Promise<string>) {
+    setBusy(true);
+    setFeedback({ ok: true, text: "處理中…" });
+    try {
+      const text = await action();
+      setFeedback({ ok: true, text });
+      await onChanged();
+    } catch (e) {
+      const code = (e as { code?: string })?.code ?? (e instanceof Error ? e.message : String(e));
+      console.error("existing list action failed", e);
+      setFeedback({ ok: false, text: `操作失敗（${code}），請確認管理員登入狀態與網路後再試。` });
+    } finally { setBusy(false); }
+  }
+
+  async function saveEdit() {
+    if (!editing || !form) return;
+    if (!form.courseName.trim()) {
+      setFeedback({ ok: false, text: "課名不能留空。" });
+      return;
+    }
+    if (form.sweet == null && form.cool == null && form.content == null && form.push == null) {
+      setFeedback({ ok: false, text: "至少要填一項分數（甜／涼／料／推）。" });
+      return;
+    }
+    const status = resolveEditedStatus(editing.status, form.status, form.courseId);
+    const fields = {
+      courseId: form.courseId,
+      courseName: form.courseName.trim(),
+      teacher: form.teacher.trim(),
+      sweet: form.sweet, cool: form.cool, content: form.content, push: form.push,
+      semester: form.semester.trim() || undefined,
+      sourceUrl: form.sourceUrl.trim() || undefined,
+      sourceLabel: form.sourceLabel.trim() || "外部來源",
+    };
+    // 配對要用編輯前的值（補對應後 key 會變）
+    const matchedNotes = findMatchingNotes(editing, existingNotes);
+    await run(async () => {
+      await updateExternalScore(editing.id, { ...fields, status }, existing);
+      let syncText = "";
+      if (matchedNotes.length === 1) {
+        await updatePrivateNote(matchedNotes[0].id, syncPatch(fields), existingNotes);
+        syncText = "私人整理筆記已同步。";
+      } else if (matchedNotes.length > 1) {
+        syncText = `注意：配到 ${matchedNotes.length} 筆私人筆記，未自動同步，請到評價整理頁確認。`;
+      }
+      setEditingId(null);
+      setForm(null);
+      return `已儲存「${fields.courseName}」` +
+        (status === "active" ? "，已公開並計入平均與排行榜。" :
+          status === "pending" ? "，仍為待對應（不公開）。" : "，目前為隱藏。") + syncText;
+    });
+  }
+
   return (
     <>
       <h3>已匯入的外部參考分數（{existing.length}）</h3>
-      {existing.length === 0 && <p className="muted">尚無匯入紀錄。</p>}
-      {existing.map((s) => (
+      {pendingCount > 0 && (
+        <p className="small" style={{ color: "#e67700", fontWeight: 600 }}>
+          ⚠ 有 {pendingCount} 筆待對應課程，點該筆「編輯」補上對應課程後就會公開並計入平均。
+        </p>
+      )}
+      <div className="tabs" style={{ marginBottom: 10 }}>
+        {([["all", `全部 ${existing.length}`], ["pending", `待對應 ${pendingCount}`],
+          ["active", "顯示中"], ["hidden", "已隱藏"]] as const).map(([v, label]) => (
+          <button key={v} className={filter === v ? "tab active" : "tab"}
+            onClick={() => setFilter(v)}>{label}</button>
+        ))}
+      </div>
+      {feedback && (
+        <p className="small" role="alert"
+          style={{ color: feedback.ok ? "#2b8a3e" : "#c92a2a", fontWeight: 600 }}>
+          {feedback.text}
+        </p>
+      )}
+      {visible.length === 0 && <p className="muted">這個篩選下沒有紀錄。</p>}
+      {visible.map((s) => (
         <div key={s.id} className="card">
           <b>{s.courseName}</b>
           <span className="muted">・{s.teacher}・甜 {fmtScore(s.sweet)} 涼 {fmtScore(s.cool)} 料 {fmtScore(s.content ?? null)} 推 {fmtScore(s.push)}
             ・{s.status === "active" ? "顯示中" : s.status === "hidden" ? "已隱藏" : "待對應"}
+            {!s.courseId && s.status !== "pending" ? "・未對應課程" : ""}
             {s.semester ? `・${s.semester}` : ""}</span>
           <p className="small muted">
             來源：{s.sourceLabel}
             {s.sourceUrl && <>・<a href={s.sourceUrl} target="_blank" rel="noreferrer" style={{ color: "#c2255c" }}>原文連結</a></>}
           </p>
-          <div className="row gap wrap">
-            {s.status !== "hidden" && (
-              <button className="btn secondary" disabled={!canEdit}
-                onClick={async () => { await setExternalScoreStatus(s.id, "hidden", existing); await onChanged(); }}>
-                隱藏
+          {editingId === s.id && form ? (
+            <div>
+              <label>對應課程</label>
+              <select value={form.courseId ?? ""}
+                onChange={(e) => {
+                  const id = e.target.value || null;
+                  const c = id ? courseIndex.byId.get(id) : undefined;
+                  setForm({ ...form, courseId: id,
+                    ...(c ? { courseName: c.nameZh, teacher: c.teacher } : {}) });
+                }}>
+                <option value="">待對應（不公開、不計入平均）</option>
+                {matches.map((m) => (
+                  <option key={m.course.id} value={m.course.id}>
+                    {m.course.nameZh}・{m.course.teacher}・{m.course.dept}・開課 {m.course.semesters?.join("/") ?? m.course.semester ?? "—"}（{m.reason}）
+                  </option>
+                ))}
+                {selectedCourse && !matches.some((m) => m.course.id === selectedCourse.id) && (
+                  <option value={selectedCourse.id}>
+                    {selectedCourse.nameZh}・{selectedCourse.teacher}・{selectedCourse.dept}（目前對應）
+                  </option>
+                )}
+              </select>
+              <label>手動搜尋選課</label>
+              <input value={search} onChange={(e) => setSearch(e.target.value)}
+                placeholder="輸入課名或老師搜尋…" />
+              {searchResults.map((c) => (
+                <p key={c.id} className="small">
+                  <button className="text-btn"
+                    onClick={() => { setForm({ ...form, courseId: c.id, courseName: c.nameZh, teacher: c.teacher }); setSearch(""); }}>
+                    選 {c.nameZh}・{c.teacher}・{c.dept}・最近開課 {c.semester ?? "—"}
+                  </button>
+                </p>
+              ))}
+              <div className="grid2">
+                <div>
+                  <label>課名</label>
+                  <input value={form.courseName}
+                    onChange={(e) => setForm({ ...form, courseName: e.target.value })} />
+                </div>
+                <div>
+                  <label>老師</label>
+                  <input value={form.teacher}
+                    onChange={(e) => setForm({ ...form, teacher: e.target.value })} />
+                </div>
+              </div>
+              <div className="grid2">
+                {(["sweet", "cool", "content", "push"] as const).map((f) => (
+                  <div key={f}>
+                    <label>{{ sweet: "甜", cool: "涼", content: "料（內容）", push: "推" }[f]}</label>
+                    <input inputMode="decimal" value={form[f] ?? ""}
+                      onChange={(e) => setForm({ ...form, [f]: parseScoreInput(e.target.value) })} />
+                  </div>
+                ))}
+                <div>
+                  <label>學期（如 1112）</label>
+                  <input value={form.semester}
+                    onChange={(e) => setForm({ ...form, semester: e.target.value })} />
+                </div>
+                <div>
+                  <label>狀態</label>
+                  <select value={form.status}
+                    onChange={(e) => setForm({ ...form, status: e.target.value as ExternalScoreStatus })}>
+                    <option value="active">公開（計入平均與排行榜）</option>
+                    <option value="hidden">隱藏</option>
+                    <option value="pending">待對應（不公開）</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid2">
+                <div>
+                  <label>來源連結</label>
+                  <input value={form.sourceUrl}
+                    onChange={(e) => setForm({ ...form, sourceUrl: e.target.value })} placeholder="https://…" />
+                </div>
+                <div>
+                  <label>來源標籤</label>
+                  <input value={form.sourceLabel}
+                    onChange={(e) => setForm({ ...form, sourceLabel: e.target.value })} />
+                </div>
+              </div>
+              {!form.courseId && (
+                <p className="small muted">尚未對應課程：儲存後維持待對應，不公開。選好對應課程再儲存就會自動公開。</p>
+              )}
+              <div className="row gap wrap">
+                <button className="btn" disabled={!canEdit || busy} onClick={saveEdit}>
+                  {busy ? "儲存中…" : "儲存修改"}
+                </button>
+                <button className="btn secondary" disabled={busy}
+                  onClick={() => { setEditingId(null); setForm(null); }}>
+                  取消
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="row gap wrap">
+              <button className="btn" disabled={!canEdit || busy} onClick={() => startEdit(s)}>
+                編輯
               </button>
-            )}
-            {s.status === "hidden" && s.courseId && (
-              <button className="btn secondary" disabled={!canEdit}
-                onClick={async () => { await setExternalScoreStatus(s.id, "active", existing); await onChanged(); }}>
-                恢復顯示
+              {s.status !== "hidden" && (
+                <button className="btn secondary" disabled={!canEdit || busy}
+                  onClick={() => run(async () => {
+                    await setExternalScoreStatus(s.id, "hidden", existing);
+                    return `已隱藏「${s.courseName}」，不再計入平均。`;
+                  })}>
+                  隱藏
+                </button>
+              )}
+              {s.status === "hidden" && s.courseId && (
+                <button className="btn secondary" disabled={!canEdit || busy}
+                  onClick={() => run(async () => {
+                    await setExternalScoreStatus(s.id, "active", existing);
+                    return `已恢復顯示「${s.courseName}」。`;
+                  })}>
+                  恢復顯示
+                </button>
+              )}
+              <button className="btn secondary" disabled={!canEdit || busy}
+                onClick={() => {
+                  if (confirm(`刪除「${s.courseName}」這筆外部參考分數？`)) {
+                    void run(async () => {
+                      await deleteExternalScore(s.id, existing);
+                      return `已刪除「${s.courseName}」。`;
+                    });
+                  }
+                }}>
+                刪除
               </button>
-            )}
-            <button className="btn secondary" disabled={!canEdit}
-              onClick={async () => {
-                if (confirm(`刪除「${s.courseName}」這筆外部參考分數？`)) {
-                  await deleteExternalScore(s.id, existing); await onChanged();
-                }
-              }}>
-              刪除
-            </button>
-          </div>
+            </div>
+          )}
         </div>
       ))}
     </>
   );
 });
+
 
 /**
  * 管理後台手動匯入：
@@ -493,7 +737,7 @@ export default function ManualImport({
         </p>
       )}
 
-      <ExistingList existing={existing} canEdit={canEdit} onChanged={reload} />
+      <ExistingList existing={existing} existingNotes={existingNotes} courseIndex={courseIndex} canEdit={canEdit} onChanged={reload} />
     </div>
   );
 }

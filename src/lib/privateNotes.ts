@@ -98,11 +98,18 @@ export async function updatePrivateNote(
 ): Promise<void> {
   const updatedAt = Date.now();
   if (!firebaseEnabled) {
-    writeLocal(all.map((n) => (n.id === id ? { ...n, ...patch, updatedAt } : n)));
+    writeLocal(all.map((n) => {
+      if (n.id !== id) return n;
+      const next: Record<string, unknown> = { ...n, ...patch, updatedAt };
+      for (const k of Object.keys(next)) if (next[k] === undefined) delete next[k];
+      return next as unknown as PrivateNote;
+    }));
     return;
   }
-  const { doc, updateDoc } = await import("firebase/firestore");
-  await updateDoc(doc(getDb()!, "privateNotes", id), { ...patch, updatedAt });
+  const { doc, updateDoc, deleteField } = await import("firebase/firestore");
+  const data: Record<string, unknown> = { updatedAt };
+  for (const [k, v] of Object.entries(patch)) data[k] = v === undefined ? deleteField() : v;
+  await updateDoc(doc(getDb()!, "privateNotes", id), data);
 }
 
 export async function deletePrivateNote(id: string, all: PrivateNote[]): Promise<void> {

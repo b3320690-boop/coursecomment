@@ -59,6 +59,17 @@ const EMPTY_EXTERNAL_BY_COURSE = new Map<string, ExternalScore[]>();
 let remoteCache: RemoteData | null = null;
 let remoteInflight: Promise<RemoteData> | null = null;
 
+/** 清掉模組層快取，下次進頁面重抓（後台編輯已匯入紀錄後呼叫，
+ * 讓前台平均/排行榜即時反映，不用等重新整理整個瀏覽器工作階段）。 */
+export function invalidateRemoteCache(): void {
+  remoteCache = null;
+  remoteInflight = null;
+}
+// 後台資料層（externalScores/privateNotes）寫入後派發此事件，避免循環 import
+if (typeof window !== "undefined") {
+  window.addEventListener("hkt:invalidate-remote", invalidateRemoteCache);
+}
+
 async function loadRemoteData(): Promise<RemoteData> {
   if (remoteCache) return remoteCache;
   if (remoteInflight) return remoteInflight;

@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.2.3";
+export const APP_VERSION = "1.2.4";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.2.4",
+    date: "2026-12-30",
+    title: "後台可編輯已匯入紀錄",
+    items: [
+      "管理後台已匯入清單每筆可編輯：補上或更改對應課程、修正分數、學期、來源與公開狀態，儲存後立即反映在課程平均與排行榜。",
+      "待對應紀錄會置頂標示並可篩選，補上對應課程後自動公開並計入平均。",
+    ],
+  },
   {
     version: "1.2.3",
     date: "2026-12-30",

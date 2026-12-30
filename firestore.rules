@@ -60,7 +60,10 @@ service cloud.firestore {
       return validScore(d.sweet) && validScore(d.cool) && validScore(d.push)
         && validScore(d.get('content', null))
         && d.status in ['active', 'hidden', 'pending']
-        && d.courseName is string && d.sourceLabel is string
+        && (d.courseId == null || d.courseId is string)
+        && d.courseName is string && d.teacher is string && d.sourceLabel is string
+        && (d.get('semester', null) == null || d.semester is string)
+        && (d.get('sourceUrl', null) == null || d.sourceUrl is string)
         && !('text' in d) && !('author' in d) && !('nickname' in d);
     }
     match /externalScores/{id} {

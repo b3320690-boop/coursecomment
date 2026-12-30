@@ -1,10 +1,12 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import type { Course, PrivateNote } from "@/lib/types";
+import type { Course, ExternalScore, PrivateNote } from "@/lib/types";
 import {
   loadPrivateNotes, addPrivateNote, updatePrivateNote, deletePrivateNote,
 } from "@/lib/privateNotes";
 import { buildCourseIndex, searchCourses } from "@/lib/manualImport";
+import { loadExternalScores, updateExternalScore } from "@/lib/externalScores";
+import { findMatchingScores, syncPatch, resolveEditedStatus } from "@/lib/importSync";
 
 /** 輸入停頓約 180ms 後才更新，避免每打一字就掃全目錄搜尋。 */
 function useDebounced<T>(value: T, ms = 180): T {
@@ -44,6 +46,7 @@ export default function PrivateNotes({
   createdBy: string;
 }) {
   const [notes, setNotes] = useState<PrivateNote[]>([]);
+  const [scores, setScores] = useState<ExternalScore[]>([]);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -63,11 +66,34 @@ export default function PrivateNotes({
     { sweet: null, cool: null, content: null, push: null }
   );
   const [reassignSearch, setReassignSearch] = useState("");
+  const [editSemester, setEditSemester] = useState("");
+  const [editSourceUrl, setEditSourceUrl] = useState("");
+  const [editSourceLabel, setEditSourceLabel] = useState("");
+  const [busy, setBusy] = useState(false);
 
   async function reload() {
     try { setNotes(await loadPrivateNotes()); }
     catch { setMessage("私人筆記讀取失敗，請確認管理員權限。"); }
+    try { setScores(await loadExternalScores()); } catch { /* 同步用，讀不到就不自動同步 */ }
     finally { setLoading(false); }
+  }
+
+  /** 編輯/改對應後同步公開分數（配對用編輯前的值；配不到或多筆不亂改，回傳說明文字）。 */
+  async function syncToExternal(
+    before: PrivateNote,
+    fields: Parameters<typeof syncPatch>[0]
+  ): Promise<string> {
+    const matched = findMatchingScores(before, scores);
+    if (matched.length === 0) return "";
+    if (matched.length > 1) {
+      return `注意：配到 ${matched.length} 筆公開分數，未自動同步，請到手動匯入清單確認。`;
+    }
+    const target = matched[0];
+    const status = resolveEditedStatus(target.status, target.status, fields.courseId);
+    await updateExternalScore(target.id, { ...syncPatch(fields), status }, scores);
+    return status === "active" && target.status !== "active"
+      ? "公開分數已同步並轉為公開，計入平均。"
+      : "公開分數已同步。";
   }
   useEffect(() => { void reload(); }, []);
 
@@ -120,24 +146,48 @@ export default function PrivateNotes({
   }
 
   async function handleSaveEdit(n: PrivateNote) {
+    setBusy(true);
+    setMessage("儲存中…");
     try {
-      await updatePrivateNote(n.id, { text: editText.trim(), ...editScores }, notes);
+      const fields = {
+        courseId: n.courseId, courseName: n.courseName, teacher: n.teacher,
+        ...editScores,
+        semester: editSemester.trim() || undefined,
+        sourceUrl: editSourceUrl.trim() || undefined,
+        sourceLabel: editSourceLabel.trim() || "外部來源",
+      };
+      await updatePrivateNote(n.id, { text: editText.trim(), ...fields }, notes);
+      const syncText = await syncToExternal(n, fields);
       setEditingId(null);
-      setMessage("已儲存修改。");
+      setMessage(`已儲存修改。${syncText}`);
       await reload();
-    } catch { setMessage("儲存失敗，請確認管理員權限。"); }
+    } catch (e) {
+      const code = (e as { code?: string })?.code ?? (e instanceof Error ? e.message : String(e));
+      setMessage(`儲存失敗（${code}），請確認管理員權限與網路。`);
+    } finally { setBusy(false); }
   }
 
   async function handleReassign(n: PrivateNote, course: Course) {
+    setBusy(true);
+    setMessage("對應中…");
     try {
+      const fields = {
+        courseId: course.id, courseName: course.nameZh, teacher: course.teacher,
+        sweet: n.sweet, cool: n.cool, content: n.content ?? null, push: n.push,
+        semester: n.semester, sourceUrl: n.sourceUrl, sourceLabel: n.sourceLabel,
+      };
       await updatePrivateNote(n.id, {
         courseId: course.id, courseName: course.nameZh, teacher: course.teacher,
       }, notes);
+      const syncText = await syncToExternal(n, fields);
       setReassignSearch("");
-      setMessage(`已對應到「${course.nameZh}・${course.teacher}」。`);
+      setMessage(`已對應到「${course.nameZh}・${course.teacher}」。${syncText}`);
       setSelectedKey(course.id);
       await reload();
-    } catch { setMessage("對應失敗，請確認管理員權限。"); }
+    } catch (e) {
+      const code = (e as { code?: string })?.code ?? (e instanceof Error ? e.message : String(e));
+      setMessage(`對應失敗（${code}），請確認管理員權限與網路。`);
+    } finally { setBusy(false); }
   }
 
   return (
@@ -235,9 +285,23 @@ export default function PrivateNotes({
                           </div>
                         ))}
                       </div>
+                      <div className="grid2">
+                        <div>
+                          <label>學期（如 1112）</label>
+                          <input value={editSemester} onChange={(e) => setEditSemester(e.target.value)} />
+                        </div>
+                        <div>
+                          <label>來源標籤</label>
+                          <input value={editSourceLabel} onChange={(e) => setEditSourceLabel(e.target.value)} />
+                        </div>
+                      </div>
+                      <label>來源連結</label>
+                      <input value={editSourceUrl} onChange={(e) => setEditSourceUrl(e.target.value)} placeholder="https://…" />
                       <textarea rows={6} value={editText} onChange={(e) => setEditText(e.target.value)} />
                       <div className="row gap wrap">
-                        <button className="btn" disabled={!canEdit} onClick={() => handleSaveEdit(n)}>儲存</button>
+                        <button className="btn" disabled={!canEdit || busy} onClick={() => handleSaveEdit(n)}>
+                          {busy ? "儲存中…" : "儲存"}
+                        </button>
                         <button className="btn secondary" onClick={() => setEditingId(null)}>取消</button>
                       </div>
                     </div>
@@ -249,6 +313,9 @@ export default function PrivateNotes({
                           onClick={() => {
                             setEditingId(n.id); setEditText(n.text);
                             setEditScores({ sweet: n.sweet, cool: n.cool, content: n.content ?? null, push: n.push });
+                            setEditSemester(n.semester ?? "");
+                            setEditSourceUrl(n.sourceUrl ?? "");
+                            setEditSourceLabel(n.sourceLabel);
                           }}>
                           編輯
                         </button>

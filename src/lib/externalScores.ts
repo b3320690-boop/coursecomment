@@ -101,6 +101,7 @@ export async function saveExternalScores(
 
   if (!firebaseEnabled) {
     writeLocal([...saved, ...readLocal()]);
+    invalidateRemote();
     return { saved, duplicates };
   }
   const { doc, writeBatch } = await import("firebase/firestore");
@@ -108,7 +109,40 @@ export async function saveExternalScores(
   const batch = writeBatch(db);
   for (const s of saved) batch.set(doc(db, "externalScores", s.id), s);
   await batch.commit();
+  invalidateRemote();
   return { saved, duplicates };
+}
+
+/** 寫入後通知 store 清快取，前台平均/排行榜下次進頁面即時反映。 */
+function invalidateRemote() {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("hkt:invalidate-remote"));
+}
+
+/**
+ * 編輯已匯入紀錄（補對應課程、改分數/學期/來源/狀態等）。
+ * patch 中 undefined 的欄位代表清除（Firestore 用 deleteField，本機移除 key）。
+ */
+export async function updateExternalScore(
+  id: string,
+  patch: Partial<Omit<ExternalScore, "id" | "createdAt" | "createdBy">>,
+  all: ExternalScore[]
+): Promise<void> {
+  const updatedAt = Date.now();
+  if (!firebaseEnabled) {
+    writeLocal(all.map((s) => {
+      if (s.id !== id) return s;
+      const next: Record<string, unknown> = { ...s, ...patch, updatedAt };
+      for (const k of Object.keys(next)) if (next[k] === undefined) delete next[k];
+      return next as unknown as ExternalScore;
+    }));
+    invalidateRemote();
+    return;
+  }
+  const { doc, updateDoc, deleteField } = await import("firebase/firestore");
+  const data: Record<string, unknown> = { updatedAt };
+  for (const [k, v] of Object.entries(patch)) data[k] = v === undefined ? deleteField() : v;
+  await updateDoc(doc(getDb()!, "externalScores", id), data);
+  invalidateRemote();
 }
 
 /** 隱藏/恢復/標記待對應（原作者要求移除時先隱藏，再決定刪除）。 */
@@ -117,17 +151,21 @@ export async function setExternalScoreStatus(
 ): Promise<void> {
   if (!firebaseEnabled) {
     writeLocal(all.map((s) => (s.id === id ? { ...s, status, updatedAt: Date.now() } : s)));
+    invalidateRemote();
     return;
   }
   const { doc, updateDoc } = await import("firebase/firestore");
   await updateDoc(doc(getDb()!, "externalScores", id), { status, updatedAt: Date.now() });
+  invalidateRemote();
 }
 
 export async function deleteExternalScore(id: string, all: ExternalScore[]): Promise<void> {
   if (!firebaseEnabled) {
     writeLocal(all.filter((s) => s.id !== id));
+    invalidateRemote();
     return;
   }
   const { doc, deleteDoc } = await import("firebase/firestore");
   await deleteDoc(doc(getDb()!, "externalScores", id));
+  invalidateRemote();
 }
