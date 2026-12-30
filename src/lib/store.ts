@@ -81,10 +81,24 @@ export function useAppData(): AppData {
 
 function saveLocalReviews(reviews: Review[]) { write(LS.reviews, reviews); }
 
+/** Firestore SDK 遇到 undefined 欄位會直接 throw（invalid-argument），
+ * 選填欄位沒填時必須整欄省略，不能留 undefined。寫入前遞迴清掉。 */
+export function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(stripUndefined) as T;
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([, v]) => v !== undefined)
+        .map(([k, v]) => [k, stripUndefined(v)]),
+    ) as T;
+  }
+  return value;
+}
+
 export async function upsertReview(review: Review, all: Review[]): Promise<void> {
   if (firebaseEnabled) {
     const { doc, setDoc } = await import("firebase/firestore");
-    await setDoc(doc(getDb()!, "reviews", review.id), review);
+    await setDoc(doc(getDb()!, "reviews", review.id), stripUndefined(review));
     return;
   }
   const next = all.some((r) => r.id === review.id)

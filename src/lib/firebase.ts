@@ -1,5 +1,5 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
-import { getFirestore, type Firestore } from "firebase/firestore";
+import { initializeFirestore, type Firestore } from "firebase/firestore";
 import { getAuth, type Auth } from "firebase/auth";
 
 /**
@@ -24,9 +24,14 @@ export function getFirebaseApp(): FirebaseApp | null {
   if (!app) app = getApps()[0] ?? initializeApp(config);
   return app;
 }
+let db: Firestore | null = null;
 export function getDb(): Firestore | null {
   const a = getFirebaseApp();
-  return a ? getFirestore(a) : null;
+  if (!a) return null;
+  // ignoreUndefinedProperties：選填欄位沒填（undefined）時整欄省略，
+  // 避免 SDK 因 unsupported field value: undefined 直接 throw 擋下寫入。
+  if (!db) db = initializeFirestore(a, { ignoreUndefinedProperties: true });
+  return db;
 }
 export function getFirebaseAuth(): Auth | null {
   const a = getFirebaseApp();

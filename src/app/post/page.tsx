@@ -110,8 +110,18 @@ function PostForm() {
       await upsertReview(review, data.reviews);
       setDone(course);
       window.scrollTo({ top: 0 });
-    } catch {
-      setError("送出失敗，評價還沒有上架。請檢查網路後再按一次送出。");
+    } catch (err) {
+      console.error("[post] 送出評價失敗", err);
+      const code = (err as { code?: string })?.code ?? "";
+      if (code === "permission-denied") {
+        setError("送出失敗：權限被拒，評價還沒有上架。這不是你的網路問題，請截圖這則訊息通知管理員。");
+      } else if (code === "unavailable" || code === "deadline-exceeded" || code === "network-request-failed") {
+        setError("送出失敗，評價還沒有上架。看起來是連線中斷，請檢查網路後再按一次送出。");
+      } else if (code === "resource-exhausted") {
+        setError("送出失敗：今日免費額度已用完，評價還沒有上架，請明天再試或通知管理員。");
+      } else {
+        setError(`送出失敗，評價還沒有上架（錯誤代碼：${code || "unknown"}）。請再按一次送出，若持續失敗請截圖通知管理員。`);
+      }
     } finally {
       setSubmitting(false);
     }
