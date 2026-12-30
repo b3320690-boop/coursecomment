@@ -21,6 +21,8 @@ export interface ImportCandidate {
   content: number | null;
   /** 文章標題行寫的修課學期（如 111-2 → "1112"）；沒寫為 undefined */
   semester?: string;
+  /** 修課成績（文章寫的，如 A+、90分、通過）；沒寫為 undefined，不計入平均 */
+  grade?: string;
   /** 0–1，依分數完整度與課名是否辨識估計 */
   confidence: number;
   warnings: string[];
@@ -66,6 +68,8 @@ export function normalizeText(text: string): string {
     .replace(/）/g, ")")
     .replace(/【/g, "[")
     .replace(/】/g, "]")
+    .replace(/＋/g, "+")
+    .replace(/－/g, "-")
     .replace(/\r\n?/g, "\n");
 }
 
@@ -174,6 +178,36 @@ export function computeAutoPush(
   return Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 100) / 100;
 }
 
+/** 修課成績正規化：字母等級大寫、百分制保留原文加「分」（90 → 90分）、通過/不通過。 */
+function normalizeGrade(raw: string): string | undefined {
+  const g = raw.trim().replace(/\s+/g, "");
+  if (/^(不通過|未通過|fail)$/i.test(g)) return "不通過";
+  if (/^(通過|pass)$/i.test(g)) return "通過";
+  const letter = g.match(/^([A-Fa-f])([+-])?$/);
+  if (letter) return letter[1].toUpperCase() + (letter[2] ?? "");
+  const num = g.match(/^(\d{1,3}(?:\.\d+)?)分?$/);
+  if (num) {
+    const v = parseFloat(num[1]);
+    if (v >= 0 && v <= 100) return `${num[1]}分`;
+  }
+  return undefined;
+}
+
+/**
+ * 從一段文字擷取修課成績標籤：「修課成績:A+」「修課成績 A-」「成績:90」「成績 85分」
+ * 「最後成績:通過」。只認標籤寫法，心得裡的數字（如回答10次、扣0.5分）不誤抓；
+ * 「成績公布」「成績單」等非成績值寫法不抓。
+ */
+export function extractGrade(text: string): string | undefined {
+  const m = text.match(
+    /(?:修課成績|最後成績|期末成績|學期成績|成績)\s*(?:是|為)?\s*[:：]?\s*(A\+|A-|A|B\+|B-|B|C\+|C-|C|D|E|F|不通過|未通過|通過|\d{1,3}(?:\.\d+)?\s*分)(?![\dA-Za-z+-])/
+  );
+  if (m) return normalizeGrade(m[1]);
+  // 「成績:90」百分制沒寫分（需冒號，避免「成績 90 人」誤抓）
+  const n = text.match(/(?:修課成績|最後成績|期末成績|學期成績|成績)\s*[:：]\s*(\d{1,3}(?:\.\d+)?)(?![\d.])/);
+  return n ? normalizeGrade(n[1]) : undefined;
+}
+
 /** 把相鄰的分數命中聚成一組（一門課的分數通常寫在一起）。 */
 function clusterHits(hits: ScoreHit[]): ScoreHit[][] {
   const clusters: ScoreHit[][] = [];
@@ -230,6 +264,7 @@ interface CourseGuess {
   courseName: string;
   teacher: string;
   semester?: string;
+  grade?: string;
   headerHint: string;
   /** 標題在 segment 中的起始位置（切評價內文邊界用）；找不到為 segment 長度 */
   headerStart: number;
@@ -259,7 +294,10 @@ function parseStructuredHeader(line: string): Omit<CourseGuess, "headerStart"> |
     .trim();
   if (!courseName) return null;
   const teacher = m[4].split("、").map((t) => t.replace(/教授$/, "")).join("、");
-  return { courseName, teacher, semester: `${m[1]}${m[2]}`, headerHint: line };
+  return {
+    courseName, teacher, semester: `${m[1]}${m[2]}`, headerHint: line,
+    ...(m[5] ? { grade: normalizeGrade(m[5]) } : {}),
+  };
 }
 
 /** 從分數組之前的文字猜課名與老師；猜不準時留空並警告，交管理員修正，不亂配。 */
@@ -320,44 +358,48 @@ function guessCourseTeacher(segment: string): CourseGuess {
   if (tokens.length >= 2 && /^(大[一二三四五]|碩[一二三]|博[一二三四])[上下]?$/.test(tokens[0])) {
     tokens = tokens.slice(1);
   }
-  // 尾端成績字母去掉：「… 李教授 A+」
+  // 尾端成績字母擷取後去掉：「… 李教授 A+」→ grade A+
+  let headerGrade: string | undefined;
   if (tokens.length >= 3 && /^[A-F][+-]?$/.test(tokens[tokens.length - 1])) {
+    headerGrade = normalizeGrade(tokens[tokens.length - 1]);
     tokens = tokens.slice(0, -1);
   }
+  const withGrade = <T extends object>(o: T): T =>
+    headerGrade ? { ...o, grade: headerGrade } : o;
   if (tokens.length >= 2) {
     // 「課名 李教授」「課名 于教授、張教授」：老師只寫姓氏
     const surnameTeacher = tokens[tokens.length - 1].match(
       /^([\u4e00-\u9fff](?:教授|老師)(?:、[\u4e00-\u9fff](?:教授|老師))*)$/);
     if (surnameTeacher && tokens.slice(0, -1).join("").length >= 2) {
-      return {
+      return withGrade({
         courseName: tokens.slice(0, -1).join(" "),
         teacher: surnameTeacher[1].split("、").map((t) => t.replace(/(教授|老師)$/, "")).join("、"),
         headerHint: header, headerStart,
-      };
+      });
     }
     const last = tokens[tokens.length - 1];
     // 「資產管理運作實務 (碩)封之遠」：括號標記屬於課名，老師在括號後
     const parenTeacher = last.match(/^(\([^)]+\))([\u4e00-\u9fff]{2,4})$/);
     if (parenTeacher) {
-      return {
+      return withGrade({
         courseName: tokens.slice(0, -1).join(" ") + parenTeacher[1],
         teacher: parenTeacher[2],
         headerHint: header, headerStart,
-      };
+      });
     }
     if (looksLikeTeacher(last) && tokens.slice(0, -1).join("").length >= 3) {
-      return {
+      return withGrade({
         courseName: tokens.slice(0, -1).join(" "),
         teacher: last.replace(/(老師|教授)$/, "").trim(),
         headerHint: header, headerStart,
-      };
+      });
     }
     if (looksLikeTeacher(tokens[0]) && tokens.slice(1).join("").length >= 3) {
-      return { teacher: tokens[0], courseName: tokens.slice(1).join(" "), headerHint: header, headerStart };
+      return withGrade({ teacher: tokens[0], courseName: tokens.slice(1).join(" "), headerHint: header, headerStart });
     }
   }
   // 只有課名
-  return { courseName: header, teacher: "", headerHint: header, headerStart };
+  return withGrade({ courseName: header, teacher: "", headerHint: header, headerStart });
 }
 
 /** 清理評價內文：去掉頭尾的分隔線/分類標題/成績行，壓縮多餘空行。 */
@@ -366,6 +408,8 @@ function cleanBodyText(rawBody: string): string {
   // 章節標題/分類標題之後是下一章前言，不屬於這門課的評價
   const cut = lines.findIndex((l) => CHAPTER_RE.test(l) || CATEGORY_RE.test(l));
   if (cut >= 0) lines = lines.slice(0, cut);
+  lines = lines.filter((l) =>
+    !/^(修課成績|最後成績|期末成績|學期成績|成績)\s*(是|為)?\s*[:：]?\s*(A\+|A-|A|B\+|B-|B|C\+|C-|C|D|E|F|不通過|未通過|通過|\d{1,3}(\.\d+)?\s*分?)$/.test(l));
   const isJunk = (l: string) =>
     !l || /^[-—_=~*]+$/.test(l) || CATEGORY_RE.test(l) || CHAPTER_RE.test(l) ||
     /^(修課成績|成績)\s*[:：]/.test(l);
@@ -395,7 +439,8 @@ export function parseManualImport(raw: string): ImportCandidate[] {
     const afterHeader = text.slice(headerStart);
     const nl = afterHeader.indexOf("\n");
     return [{
-      ...rest, sweet: null, cool: null, push: null, content: null,
+      ...rest, grade: rest.grade ?? extractGrade(text),
+      sweet: null, cool: null, push: null, content: null,
       text: nl >= 0 ? cleanBodyText(afterHeader.slice(nl + 1)) : "",
       confidence: 0.2, warnings: ["未辨識到任何分數，請手動填寫或確認格式"],
     }];
@@ -407,7 +452,7 @@ export function parseManualImport(raw: string): ImportCandidate[] {
     const end = Math.max(...cluster.map((h) => h.end));
     const segStart = i === 0 ? 0 : Math.max(...clusters[i - 1].map((h) => h.end));
     const guess = guessCourseTeacher(text.slice(segStart, start));
-    return { cluster, start, end, guess, headerAbs: segStart + guess.headerStart };
+    return { cluster, start, end, segStart, guess, headerAbs: segStart + guess.headerStart };
   });
 
   const candidates: ImportCandidate[] = [];
@@ -416,6 +461,11 @@ export function parseManualImport(raw: string): ImportCandidate[] {
     const { headerStart: _hs, ...guess } = bounds[i].guess;
     const bodyEnd = i + 1 < bounds.length ? bounds[i + 1].headerAbs : text.length;
     const bodyText = cleanBodyText(text.slice(end, Math.max(end, bodyEnd)));
+    // 修課成績：標題尾端 > 分數前標籤（修課成績:A+）> 內文標籤
+    if (!guess.grade) {
+      guess.grade = extractGrade(text.slice(bounds[i].segStart, bounds[i].start))
+        ?? extractGrade(text.slice(end, Math.max(end, bodyEnd)));
+    }
     const scores: Record<ScoreField, number | null> = { sweet: null, cool: null, push: null, content: null };
     const scoreConversions: string[] = [];
     const unresolvedScores: { field: ScoreField; value: number }[] = [];

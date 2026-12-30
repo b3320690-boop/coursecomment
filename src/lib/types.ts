@@ -30,6 +30,36 @@ export function deptLabel(c: Pick<Course, "dept" | "depts">): string {
 }
 
 export type ScoreKey = "sweet" | "easy" | "content" | "push";
+
+/** 修課成績選項（評分表選填）：填寫者最後得到的成績，不計入甜涼料推平均。 */
+export const GRADE_OPTIONS = [
+  "A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D", "E/F",
+  "通過", "不通過", "其他/不透露",
+] as const;
+
+/** 成績分布排序：等級由高到低，百分制（如 90分）在等級後依分數高到低，其餘最後。 */
+export function gradeDistribution(
+  siteGrades: (string | undefined | null)[],
+  externalGrades: (string | undefined | null)[] = []
+): { total: number; siteCount: number; externalCount: number; rows: { grade: string; count: number }[] } {
+  const clean = (xs: (string | undefined | null)[]) =>
+    xs.map((g) => g?.trim()).filter((g): g is string => !!g && g !== "其他/不透露");
+  const site = clean(siteGrades);
+  const external = clean(externalGrades);
+  const counts = new Map<string, number>();
+  for (const g of [...site, ...external]) counts.set(g, (counts.get(g) ?? 0) + 1);
+  const order = new Map<string, number>(GRADE_OPTIONS.map((g, i) => [g, i]));
+  const rows = [...counts.entries()]
+    .map(([grade, count]) => ({ grade, count }))
+    .sort((a, b) => {
+      const oa = order.get(a.grade), ob = order.get(b.grade);
+      if (oa != null || ob != null) return (oa ?? 99) - (ob ?? 99);
+      const na = parseFloat(a.grade), nb = parseFloat(b.grade);
+      if (Number.isFinite(na) && Number.isFinite(nb)) return nb - na;
+      return a.grade.localeCompare(b.grade, "zh-TW");
+    });
+  return { total: site.length + external.length, siteCount: site.length, externalCount: external.length, rows };
+}
 export type ReviewStatus = "published" | "hidden" | "removed";
 
 export interface Review {
@@ -45,6 +75,7 @@ export interface Review {
   content: number | null;
   push: number;
   pushSource: "system" | "author";
+  grade?: string; // 修課成績（選填，如 A+、90分）；不計入平均
   identity: "anonymous" | "nickname";
   nickname?: string;
   text?: string;
@@ -112,6 +143,7 @@ export interface ExternalScore {
   push: number | null;
   content?: number | null; // 「內容/料」分數（只是分數，公開儲存並計入料平均；舊資料可能沒有）
   pushAuto?: boolean; // 推分由系統以甜/涼/料平均計算（原文未寫推分）；手動改過為 false
+  grade?: string; // 修課成績（文章寫的，如 A+、90分）；不計入平均
   semester?: string;
   sourceUrl?: string;
   sourceLabel: string; // 例如 Dcard
@@ -136,6 +168,7 @@ export interface PrivateNote {
   push: number | null;
   content?: number | null; // 「內容/料」分數（私人筆記副本；公開分數另存 externalScores.content）
   pushAuto?: boolean; // 推分由系統以甜/涼/料平均計算
+  grade?: string; // 修課成績（私人筆記副本；公開成績另存 externalScores.grade）
   text: string; // 評價內文（私人整理用）
   semester?: string;
   sourceUrl?: string;

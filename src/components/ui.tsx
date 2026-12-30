@@ -115,6 +115,9 @@ export function ReviewCard({ r, liked, reported, onLike, onReport }: {
           ) : null
         )}
         <span className="muted small">推分來源：{r.pushSource === "system" ? "系統平均" : "作者自填"}</span>
+        {r.grade && r.grade !== "其他/不透露" && (
+          <span className="badge">修課成績 {r.grade}</span>
+        )}
       </div>
       {r.text && <p>{r.text}</p>}
       {r.teaching && <p className="small"><b>上課方式：</b>{r.teaching}</p>}

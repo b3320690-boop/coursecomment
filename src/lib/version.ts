@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.2.8";
+export const APP_VERSION = "1.3.0";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.3.0",
+    date: "2026-12-30",
+    title: "評分新增修課成績欄位",
+    items: [
+      "評分時可選填修課成績（A+ 到 E/F、通過／不通過），就是你最後得到的分數；課程頁會顯示修課成績分布，心得卡片也會標示。",
+      "修課成績只供參考分布，不計入甜／涼／料／推平均；後台匯入文章寫的修課成績（如修課成績：A+）也會自動擷取並計入分布。",
+    ],
+  },
   {
     version: "1.2.8",
     date: "2026-12-30",

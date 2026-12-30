@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useAppData, toggleFav, toggleLike, reportReview } from "@/lib/store";
 import { aggregate, countLabel, fmt } from "@/lib/aggregate";
 import { ReviewCard, ScoreBadges, showToast } from "@/components/ui";
-import { deptLabel, type ExternalScore } from "@/lib/types";
+import { deptLabel, gradeDistribution, type ExternalScore } from "@/lib/types";
 import { loadExternalScoresForCourse } from "@/lib/externalScores";
 import { aggregateExternalScores } from "@/lib/manualImport";
 import { usePathParam } from "@/lib/routeParam";
@@ -28,6 +28,11 @@ export default function CoursePage() {
   const ext = aggregateExternalScores(external);
   // 主分數為合併平均：站內評價 + 外部參考（明細與來源在下方區塊）
   const a = aggregate(reviews, external);
+  // 修課成績分布：站內評價 + 外部參考，只統計有填成績的筆數，不計入平均
+  const grades = gradeDistribution(
+    reviews.map((r) => r.grade),
+    external.filter((x) => x.status === "active").map((x) => x.grade)
+  );
 
   if (data.loading) return <p className="muted">載入中…</p>;
   if (!course) return <p>找不到這門課。<Link href="/courses">回進階搜尋</Link></p>;
@@ -57,6 +62,22 @@ export default function CoursePage() {
           </button>
         </div>
       </div>
+      {grades.total > 0 && (
+        <div className="card">
+          <b>修課成績分布</b>
+          <span className="muted small">
+            （{grades.total} 筆有填成績
+            {grades.externalCount > 0 ? `：站內 ${grades.siteCount}・外部參考 ${grades.externalCount}` : ""}）
+          </span>
+          <p style={{ margin: "8px 0 0" }}>
+            <span className="badges">
+              {grades.rows.map((r) => (
+                <span key={r.grade} className="badge">{r.grade} × {r.count}</span>
+              ))}
+            </span>
+          </p>
+        </div>
+      )}
       <details>
         <summary>課程資訊</summary>
         <p className="small">
@@ -80,10 +101,13 @@ export default function CoursePage() {
               <span className="badge">推 {fmt(ext.push)}</span>
             </span>
           </p>
-          {ext.sources.map((src, i) => (
-            <p key={i} className="small muted" style={{ margin: 0 }}>
-              來源：{src.label}・
-              <a href={src.url} target="_blank" rel="noreferrer" style={{ color: "#c2255c" }}>原文連結</a>
+          {external.filter((x) => x.status === "active").map((x) => (
+            <p key={x.id} className="small muted" style={{ margin: 0 }}>
+              甜 {fmt(x.sweet)}・涼 {fmt(x.cool)}・料 {fmt(x.content ?? null)}・推 {fmt(x.push)}
+              {x.grade ? `・修課成績 ${x.grade}` : ""}
+              {x.semester ? `・${x.semester}` : ""}
+              ・來源：{x.sourceLabel}
+              {x.sourceUrl && <>・<a href={x.sourceUrl} target="_blank" rel="noreferrer" style={{ color: "#c2255c" }}>原文連結</a></>}
             </p>
           ))}
         </div>

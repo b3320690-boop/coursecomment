@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MANUAL_IMPORT_DRAFT_KEY, saveDraft, loadDraft, clearDraft, formatDraftTime,
 } from "@/lib/drafts";
-import { deptLabel, type Course, ExternalScore, ExternalScoreStatus } from "@/lib/types";
+import { deptLabel, GRADE_OPTIONS, type Course, ExternalScore, ExternalScoreStatus } from "@/lib/types";
 import {
   parseManualImport, matchCourses, autoMatch, externalScoreKey, computeAutoPush,
   buildCourseIndex, searchCourses,
@@ -36,6 +36,20 @@ const parseScoreInput = (v: string): number | null => {
   // 外部文章分數可能低於 1（如 0.5/5），匯入允許 0–5；10/100 分制換算保留兩位小數
   return Number.isFinite(n) && n >= 0 && n <= 5 ? Math.round(n * 100) / 100 : null;
 };
+
+/** 修課成績下拉：等級選項 + 文章百分制原文（如 90分）保留為自訂選項。 */
+function GradeSelect({ value, onChange }: {
+  value: string | undefined; onChange: (v: string | undefined) => void;
+}) {
+  const custom = value && !(GRADE_OPTIONS as readonly string[]).includes(value) ? value : null;
+  return (
+    <select value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}>
+      <option value="">未填</option>
+      {custom && <option value={custom}>{custom}（原文）</option>}
+      {GRADE_OPTIONS.map((g) => <option key={g} value={g}>{g}</option>)}
+    </select>
+  );
+}
 
 /** 輸入停頓約 180ms 後才更新，避免每打一字就掃全目錄搜尋。 */
 function useDebounced<T>(value: T, ms = 180): T {
@@ -144,6 +158,10 @@ const DraftCard = memo(function DraftCard({
           <input value={d.semester ?? ""} placeholder="文章沒寫可留空"
             onChange={(e) => onUpdate(index, { semester: e.target.value.trim() || undefined })} />
         </div>
+        <div>
+          <label>修課成績（選填）</label>
+          <GradeSelect value={d.grade} onChange={(v) => onUpdate(index, { grade: v })} />
+        </div>
       </div>
       <label>評價內文（只存後台私人整理，前台不顯示，可編輯）</label>
       <textarea rows={4} value={d.text}
@@ -193,6 +211,7 @@ interface EditForm {
   sourceLabel: string;
   status: ExternalScoreStatus;
   pushAuto: boolean;
+  grade: string | undefined;
 }
 
 /**
@@ -248,6 +267,7 @@ const ExistingList = memo(function ExistingList({
       sweet: s.sweet, cool: s.cool, content: s.content ?? null, push: s.push,
       semester: s.semester ?? "", sourceUrl: s.sourceUrl ?? "",
       sourceLabel: s.sourceLabel, status: s.status, pushAuto: s.pushAuto === true,
+      grade: s.grade,
     });
   }
 
@@ -284,6 +304,7 @@ const ExistingList = memo(function ExistingList({
       teacher: form.teacher.trim(),
       sweet: form.sweet, cool: form.cool, content: form.content, push: effectivePush,
       pushAuto: form.push == null || form.pushAuto,
+      grade: form.grade,
       semester: form.semester.trim() || undefined,
       sourceUrl: form.sourceUrl.trim() || undefined,
       sourceLabel: form.sourceLabel.trim() || "外部來源",
@@ -333,7 +354,7 @@ const ExistingList = memo(function ExistingList({
         <div key={s.id} className="card">
           <b>{s.courseName}</b>
           <span className="muted">・{s.teacher}・甜 {fmtScore(s.sweet)} 涼 {fmtScore(s.cool)} 料 {fmtScore(s.content ?? null)} 推 {fmtScore(s.push)}
-            ・{s.status === "active" ? "顯示中" : s.status === "hidden" ? "已隱藏" : "待對應"}
+            {s.grade ? `・修課成績 ${s.grade}` : ""}・{s.status === "active" ? "顯示中" : s.status === "hidden" ? "已隱藏" : "待對應"}
             {!s.courseId && s.status !== "pending" ? "・未對應課程" : ""}
             {s.semester ? `・${s.semester}` : ""}</span>
           <p className="small muted">
@@ -411,6 +432,11 @@ const ExistingList = memo(function ExistingList({
                   <label>學期（如 1112）</label>
                   <input value={form.semester}
                     onChange={(e) => setForm({ ...form, semester: e.target.value })} />
+                </div>
+                <div>
+                  <label>修課成績（選填）</label>
+                  <GradeSelect value={form.grade}
+                    onChange={(v) => setForm({ ...form, grade: v })} />
                 </div>
                 <div>
                   <label>狀態</label>
@@ -550,6 +576,7 @@ export default function ManualImport({
         text: typeof x?.text === "string" ? x.text : "",
         courseId: typeof x?.courseId === "string" ? x.courseId : null,
         pushAuto: x?.pushAuto === true ? true : undefined,
+        grade: typeof x?.grade === "string" && x.grade ? x.grade : undefined,
       })) : []);
       setRestoredAt(stored.savedAt);
       setDraftSavedAt(stored.savedAt);
@@ -681,6 +708,7 @@ export default function ManualImport({
         teacher: course?.teacher ?? (d.teacher ?? "").trim(),
         sweet: d.sweet ?? null, cool: d.cool ?? null, push: pushOf(d), content: d.content ?? null,
         pushAuto: d.push == null || d.pushAuto === true,
+        grade: d.grade && d.grade !== "其他/不透露" ? d.grade : undefined,
         semester: d.semester || semester.trim() || undefined,
         sourceUrl: sourceUrl.trim() || undefined,
         sourceLabel: sourceLabel.trim() || "外部來源",
@@ -696,6 +724,7 @@ export default function ManualImport({
         teacher: course?.teacher ?? (d.teacher ?? "").trim(),
         sweet: d.sweet ?? null, cool: d.cool ?? null, push: pushOf(d), content: d.content ?? null,
         pushAuto: d.push == null || d.pushAuto === true,
+        grade: d.grade && d.grade !== "其他/不透露" ? d.grade : undefined,
         text: (d.text ?? "").trim(),
         semester: d.semester || semester.trim() || undefined,
         sourceUrl: sourceUrl.trim() || undefined,

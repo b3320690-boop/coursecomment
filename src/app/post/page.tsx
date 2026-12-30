@@ -6,7 +6,7 @@ import {
 import { useSearchParams } from "next/navigation";
 import { useAppData, upsertReview } from "@/lib/store";
 import type { Course, Review, ScoreKey } from "@/lib/types";
-import { SCORE_META, deptLabel } from "@/lib/types";
+import { SCORE_META, GRADE_OPTIONS, deptLabel } from "@/lib/types";
 import { useAuthState } from "@/lib/auth";
 import { findExistingReview } from "@/lib/account";
 import { checkClientRateLimit } from "@/lib/ratelimit";
@@ -19,6 +19,7 @@ interface PostDraft {
   mode: "quick" | "full";
   scores: Record<ScoreKey, number | null>;
   pushTouched: boolean;
+  grade: string;
   identity: "anonymous" | "nickname";
   nickname: string;
   text: string;
@@ -52,6 +53,7 @@ function PostForm() {
   const [mode, setMode] = useState<"quick" | "full">("full");
   const [scores, setScores] = useState<Record<ScoreKey, number | null>>({ sweet: null, easy: null, content: null, push: null });
   const [pushTouched, setPushTouched] = useState(false);
+  const [grade, setGrade] = useState("");
   const [identity, setIdentity] = useState<"anonymous" | "nickname">("anonymous");
   const [nickname, setNickname] = useState("");
   const [text, setText] = useState("");
@@ -87,6 +89,7 @@ function PostForm() {
         content: d.scores?.content ?? null, push: d.scores?.push ?? null,
       });
       setPushTouched(!!d.pushTouched);
+      setGrade(typeof d.grade === "string" ? d.grade : "");
       setIdentity(d.identity === "nickname" ? "nickname" : "anonymous");
       setNickname(d.nickname ?? "");
       setText(d.text ?? ""); setTeaching(d.teaching ?? "");
@@ -103,6 +106,7 @@ function PostForm() {
       setMode(editing.mode);
       setScores({ sweet: editing.sweet, easy: editing.easy, content: editing.content, push: editing.push });
       setPushTouched(editing.pushSource === "author");
+      setGrade(editing.grade ?? "");
       setIdentity(editing.identity); setNickname(editing.nickname ?? "");
       setText(editing.text ?? ""); setTeaching(editing.teaching ?? "");
       setGrading(editing.grading ?? ""); setSuitableFor(editing.suitableFor ?? "");
@@ -120,7 +124,7 @@ function PostForm() {
     const empty = !course && scores.sweet == null && scores.easy == null &&
       scores.content == null && scores.push == null && !nickname.trim() &&
       !text.trim() && !teaching.trim() && !grading.trim() && !suitableFor.trim() &&
-      !tags.trim() && !Object.values(checks).some(Boolean);
+      !tags.trim() && !grade && !Object.values(checks).some(Boolean);
     // 編輯模式還沒改任何東西時不產生草稿（與原評價相同就視為無草稿）
     const unchangedEdit = !!editing && mode === editing.mode &&
       scores.sweet === editing.sweet && scores.easy === editing.easy &&
@@ -128,6 +132,7 @@ function PostForm() {
       (mode === "quick" || pushTouched ? scores.push : null) ===
         (mode === "quick" || editing.pushSource === "author" ? editing.push : null) &&
       pushTouched === (editing.pushSource === "author") &&
+      grade === (editing.grade ?? "") &&
       identity === editing.identity && nickname === (editing.nickname ?? "") &&
       text === (editing.text ?? "") && teaching === (editing.teaching ?? "") &&
       grading === (editing.grading ?? "") && suitableFor === (editing.suitableFor ?? "") &&
@@ -139,14 +144,14 @@ function PostForm() {
         setDraftSavedAt(null);
       } else {
         const savedAt = saveDraft<PostDraft>(draftKey, {
-          courseId: course?.id ?? null, mode, scores, pushTouched, identity,
+          courseId: course?.id ?? null, mode, scores, pushTouched, grade, identity,
           nickname, text, teaching, grading, suitableFor, tags, checks,
         });
         if (savedAt) setDraftSavedAt(savedAt);
       }
     }, 500);
     return () => clearTimeout(t);
-  }, [draftKey, done, editing, course, mode, scores, pushTouched, identity, nickname,
+  }, [draftKey, done, editing, course, mode, scores, pushTouched, grade, identity, nickname,
     text, teaching, grading, suitableFor, tags, checks]);
 
   const clearPostDraft = useCallback(() => {
@@ -157,6 +162,7 @@ function PostForm() {
       setMode(editing.mode);
       setScores({ sweet: editing.sweet, easy: editing.easy, content: editing.content, push: editing.push });
       setPushTouched(editing.pushSource === "author");
+      setGrade(editing.grade ?? "");
       setIdentity(editing.identity); setNickname(editing.nickname ?? "");
       setText(editing.text ?? ""); setTeaching(editing.teaching ?? "");
       setGrading(editing.grading ?? ""); setSuitableFor(editing.suitableFor ?? "");
@@ -164,7 +170,7 @@ function PostForm() {
     } else {
       setCourse(null); setQ(""); setMode("full");
       setScores({ sweet: null, easy: null, content: null, push: null });
-      setPushTouched(false); setIdentity("anonymous"); setNickname("");
+      setPushTouched(false); setGrade(""); setIdentity("anonymous"); setNickname("");
       setText(""); setTeaching(""); setGrading(""); setSuitableFor(""); setTags("");
       setChecks({ homework: false, report: false, exam: false, attendance: false, group: false });
     }
@@ -204,7 +210,9 @@ function PostForm() {
       sweet: mode === "full" ? scores.sweet : null,
       easy: mode === "full" ? scores.easy : null,
       content: mode === "full" ? scores.content : null,
-      push: effectivePush, pushSource, identity,
+      push: effectivePush, pushSource,
+      grade: grade && grade !== "其他/不透露" ? grade : undefined,
+      identity,
       nickname: identity === "nickname" ? nickname.trim() : undefined,
       text: text.trim() || undefined, teaching: teaching.trim() || undefined,
       grading: grading.trim() || undefined, suitableFor: suitableFor.trim() || undefined,
@@ -306,6 +314,13 @@ function PostForm() {
       {mode === "quick" && (
         <ScorePicker k="push" value={scores.push} onChange={(v) => setScores({ ...scores, push: v })} />
       )}
+
+      <label>修課成績（選填，你最後得到的分數）</label>
+      <select value={grade} onChange={(e) => setGrade(e.target.value)}>
+        <option value="">不填</option>
+        {GRADE_OPTIONS.map((g) => <option key={g} value={g}>{g}</option>)}
+      </select>
+      <p className="small muted">修課成績只供參考分布，不計入甜／涼／料／推平均。</p>
 
       <h2>3. 心得（全部選填）</h2>
       <label>顯示身分</label>

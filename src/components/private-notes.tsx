@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { deptLabel, type Course, ExternalScore, PrivateNote } from "@/lib/types";
+import { deptLabel, GRADE_OPTIONS, type Course, ExternalScore, PrivateNote } from "@/lib/types";
 import {
   loadPrivateNotes, addPrivateNote, updatePrivateNote, deletePrivateNote,
 } from "@/lib/privateNotes";
@@ -21,6 +21,19 @@ function useDebounced<T>(value: T, ms = 180): T {
 const fmtScore = (v: number | null) => (v == null ? "—" : v.toFixed(1));
 const fmtDate = (t: number) =>
   new Date(t).toLocaleDateString("zh-TW", { year: "numeric", month: "2-digit", day: "2-digit" });
+function GradeSelect({ value, onChange }: {
+  value: string | undefined; onChange: (v: string | undefined) => void;
+}) {
+  const custom = value && !(GRADE_OPTIONS as readonly string[]).includes(value) ? value : null;
+  return (
+    <select value={value ?? ""} onChange={(e) => onChange(e.target.value || undefined)}>
+      <option value="">未填</option>
+      {custom && <option value={custom}>{custom}（原文）</option>}
+      {GRADE_OPTIONS.map((g) => <option key={g} value={g}>{g}</option>)}
+    </select>
+  );
+}
+
 const parseScoreInput = (v: string): number | null => {
   const n = parseFloat(v);
   return Number.isFinite(n) && n >= 1 && n <= 5 ? Math.round(n * 10) / 10 : null;
@@ -59,6 +72,7 @@ export default function PrivateNotes({
     { sweet: null, cool: null, content: null, push: null }
   );
   const [addSourceUrl, setAddSourceUrl] = useState("");
+  const [addGrade, setAddGrade] = useState<string | undefined>(undefined);
   // 編輯中
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
@@ -69,6 +83,7 @@ export default function PrivateNotes({
   const [editSemester, setEditSemester] = useState("");
   const [editSourceUrl, setEditSourceUrl] = useState("");
   const [editSourceLabel, setEditSourceLabel] = useState("");
+  const [editGrade, setEditGrade] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
 
   async function reload() {
@@ -134,10 +149,10 @@ export default function PrivateNotes({
     try {
       await addPrivateNote({
         courseId: course.id, courseName: course.nameZh, teacher: course.teacher,
-        ...addScores, text: addText.trim(),
+        ...addScores, grade: addGrade, text: addText.trim(),
         sourceUrl: addSourceUrl.trim() || undefined, sourceLabel: "手動筆記", createdBy,
       });
-      setAddText(""); setAddSourceUrl("");
+      setAddText(""); setAddSourceUrl(""); setAddGrade(undefined);
       setAddScores({ sweet: null, cool: null, content: null, push: null });
       setMessage("已新增一筆私人筆記。");
       setSelectedKey(course.id);
@@ -151,7 +166,7 @@ export default function PrivateNotes({
     try {
       const fields = {
         courseId: n.courseId, courseName: n.courseName, teacher: n.teacher,
-        ...editScores,
+        ...editScores, grade: editGrade,
         semester: editSemester.trim() || undefined,
         sourceUrl: editSourceUrl.trim() || undefined,
         sourceLabel: editSourceLabel.trim() || "外部來源",
@@ -174,6 +189,7 @@ export default function PrivateNotes({
       const fields = {
         courseId: course.id, courseName: course.nameZh, teacher: course.teacher,
         sweet: n.sweet, cool: n.cool, content: n.content ?? null, push: n.push,
+        grade: n.grade,
         semester: n.semester, sourceUrl: n.sourceUrl, sourceLabel: n.sourceLabel,
       };
       await updatePrivateNote(n.id, {
@@ -225,6 +241,10 @@ export default function PrivateNotes({
             <label>來源連結（選填）</label>
             <input value={addSourceUrl} onChange={(e) => setAddSourceUrl(e.target.value)} placeholder="https://…" />
           </div>
+          <div>
+            <label>修課成績（選填）</label>
+            <GradeSelect value={addGrade} onChange={setAddGrade} />
+          </div>
         </div>
         <label>評價內容</label>
         <textarea rows={4} value={addText} onChange={(e) => setAddText(e.target.value)}
@@ -268,6 +288,7 @@ export default function PrivateNotes({
                 <div key={n.id} className="card">
                   <div className="small muted">
                     甜 {fmtScore(n.sweet)}・涼 {fmtScore(n.cool)}・料 {fmtScore(n.content ?? null)}・推 {fmtScore(n.push)}
+                    {n.grade ? `・修課成績 ${n.grade}` : ""}
                     {n.semester ? `・${n.semester}` : ""}・{fmtDate(n.createdAt)}
                     ・來源：{n.sourceLabel}
                     {n.sourceUrl && (
@@ -294,6 +315,10 @@ export default function PrivateNotes({
                           <label>來源標籤</label>
                           <input value={editSourceLabel} onChange={(e) => setEditSourceLabel(e.target.value)} />
                         </div>
+                        <div>
+                          <label>修課成績（選填）</label>
+                          <GradeSelect value={editGrade} onChange={setEditGrade} />
+                        </div>
                       </div>
                       <label>來源連結</label>
                       <input value={editSourceUrl} onChange={(e) => setEditSourceUrl(e.target.value)} placeholder="https://…" />
@@ -316,6 +341,7 @@ export default function PrivateNotes({
                             setEditSemester(n.semester ?? "");
                             setEditSourceUrl(n.sourceUrl ?? "");
                             setEditSourceLabel(n.sourceLabel);
+                            setEditGrade(n.grade);
                           }}>
                           編輯
                         </button>

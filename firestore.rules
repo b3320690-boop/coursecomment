@@ -17,8 +17,14 @@ service cloud.firestore {
     // 外部文章分數可能低於 1（如推薦 0.5/5），匯入紀錄允許 0–5；
     // 站內評價維持 1–5（validScore）。
     function validImportedScore(v) { return v == null || (v is number && v >= 0 && v <= 5); }
+    // 修課成績（選填）：等級或百分制字串，如 A+、90分、通過；舊文件沒有此欄位也相容
+    function validGrade(d) {
+      return d.get('grade', null) == null
+        || (d.grade is string && d.grade.size() > 0 && d.grade.size() <= 20);
+    }
     function validReview(d) {
       return validScore(d.push) && validScore(d.sweet) && validScore(d.easy) && validScore(d.content)
+        && validGrade(d)
         && d.status == 'published' && d.reportCount == 0;
     }
 
@@ -61,7 +67,7 @@ service cloud.firestore {
     // 不存文章全文或作者身分；與站內評價合併計算平均與排行榜。
     function validExternalScore(d) {
       return validImportedScore(d.sweet) && validImportedScore(d.cool) && validImportedScore(d.push)
-        && validImportedScore(d.get('content', null))
+        && validImportedScore(d.get('content', null)) && validGrade(d)
         && d.status in ['active', 'hidden', 'pending']
         && (d.courseId == null || d.courseId is string)
         && d.courseName is string && d.teacher is string && d.sourceLabel is string
@@ -79,7 +85,7 @@ service cloud.firestore {
     // 只有管理員（super/content）可讀寫；前台不讀取，一般使用者完全看不到。
     function validPrivateNote(d) {
       return validImportedScore(d.sweet) && validImportedScore(d.cool) && validImportedScore(d.push)
-        && validImportedScore(d.get('content', null))
+        && validImportedScore(d.get('content', null)) && validGrade(d)
         && (d.courseId == null || d.courseId is string)
         && d.courseName is string && d.teacher is string
         && d.text is string && d.text.size() <= 100000
