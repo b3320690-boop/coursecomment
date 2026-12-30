@@ -210,6 +210,8 @@ export default function ManualImport({
   const [existing, setExisting] = useState<ExternalScore[]>([]);
   const [existingNotes, setExistingNotes] = useState<PrivateNote[]>([]);
   const [message, setMessage] = useState("");
+  // 儲存結果訊息顯示在「確認儲存」按鈕旁（頁面很長，只顯示在最上方會被誤認沒反應）
+  const [saveMessage, setSaveMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [parsing, setParsing] = useState(false);
   const [restoredAt, setRestoredAt] = useState<number | null>(null);
@@ -225,7 +227,21 @@ export default function ManualImport({
       setSourceUrl(typeof d.sourceUrl === "string" ? d.sourceUrl : "");
       setSourceLabel(typeof d.sourceLabel === "string" && d.sourceLabel ? d.sourceLabel : "Dcard");
       setSemester(typeof d.semester === "string" ? d.semester : "");
-      setDrafts(Array.isArray(d.drafts) ? d.drafts : []);
+      // 草稿候選欄位正規化：缺欄位補預設，避免舊/損壞草稿讓儲存流程 throw 沒反應
+      setDrafts(Array.isArray(d.drafts) ? d.drafts.map((x) => ({
+        courseName: typeof x?.courseName === "string" ? x.courseName : "",
+        teacher: typeof x?.teacher === "string" ? x.teacher : "",
+        sweet: typeof x?.sweet === "number" ? x.sweet : null,
+        cool: typeof x?.cool === "number" ? x.cool : null,
+        push: typeof x?.push === "number" ? x.push : null,
+        content: typeof x?.content === "number" ? x.content : null,
+        semester: typeof x?.semester === "string" ? x.semester : undefined,
+        confidence: typeof x?.confidence === "number" ? x.confidence : 0,
+        warnings: Array.isArray(x?.warnings) ? x.warnings.filter((w) => typeof w === "string") : [],
+        headerHint: typeof x?.headerHint === "string" ? x.headerHint : "",
+        text: typeof x?.text === "string" ? x.text : "",
+        courseId: typeof x?.courseId === "string" ? x.courseId : null,
+      })) : []);
       setRestoredAt(stored.savedAt);
       setDraftSavedAt(stored.savedAt);
     }
@@ -325,57 +341,95 @@ export default function ManualImport({
   }, []);
 
   async function handleSave() {
-    const valid = drafts.filter((d) => d.courseName.trim() &&
-      (d.sweet != null || d.cool != null || d.push != null || d.text.trim()));
-    if (valid.length === 0) { setMessage("沒有可儲存的候選（需課名與至少一項分數或評價內文）。"); return; }
+    // 先給即時回饋，避免按了像沒反應；任何錯誤都顯示在按鈕旁
+    setSaveMessage({ ok: true, text: "儲存中…" });
+    const valid = drafts.filter((d) => (d.courseName ?? "").trim() &&
+      (d.sweet != null || d.cool != null || d.push != null || (d.text ?? "").trim()));
+    if (valid.length === 0) {
+      setSaveMessage({ ok: false, text: "沒有可儲存的候選（需課名與至少一項分數或評價內文）。" });
+      return;
+    }
     setBusy(true);
+    const toScoreItem = (d: Draft) => {
+      const course = d.courseId ? courseIndex.byId.get(d.courseId) : undefined;
+      return {
+        courseId: d.courseId,
+        courseName: course?.nameZh ?? d.courseName.trim(),
+        teacher: course?.teacher ?? (d.teacher ?? "").trim(),
+        sweet: d.sweet ?? null, cool: d.cool ?? null, push: d.push ?? null, content: d.content ?? null,
+        semester: d.semester || semester.trim() || undefined,
+        sourceUrl: sourceUrl.trim() || undefined,
+        sourceLabel: sourceLabel.trim() || "外部來源",
+        status: d.courseId ? ("active" as const) : ("pending" as const),
+        createdBy,
+      };
+    };
+    const toNoteItem = (d: Draft) => {
+      const course = d.courseId ? courseIndex.byId.get(d.courseId) : undefined;
+      return {
+        courseId: d.courseId,
+        courseName: course?.nameZh ?? d.courseName.trim(),
+        teacher: course?.teacher ?? (d.teacher ?? "").trim(),
+        sweet: d.sweet ?? null, cool: d.cool ?? null, push: d.push ?? null, content: d.content ?? null,
+        text: (d.text ?? "").trim(),
+        semester: d.semester || semester.trim() || undefined,
+        sourceUrl: sourceUrl.trim() || undefined,
+        sourceLabel: sourceLabel.trim() || "外部來源",
+        createdBy,
+      };
+    };
+    // 分數與私人筆記分開儲存：一邊失敗不掩蓋另一邊結果，錯誤原因直接顯示
+    let scoreText = "";
+    let noteText = "";
+    let anySaved = false;
+    let anyError = false;
     try {
-      const result = await saveExternalScores(valid
-        .filter((d) => d.sweet != null || d.cool != null || d.push != null || d.content != null)
-        .map((d) => {
-        const course = d.courseId ? courseIndex.byId.get(d.courseId) : undefined;
-        return {
-          courseId: d.courseId,
-          courseName: course?.nameZh ?? d.courseName.trim(),
-          teacher: course?.teacher ?? d.teacher.trim(),
-          sweet: d.sweet, cool: d.cool, push: d.push, content: d.content,
-          semester: d.semester || semester.trim() || undefined,
-          sourceUrl: sourceUrl.trim() || undefined,
-          sourceLabel: sourceLabel.trim() || "外部來源",
-          status: d.courseId ? ("active" as const) : ("pending" as const),
-          createdBy,
-        };
-      }), existing);
-      const noteResult = await savePrivateNotes(valid.map((d) => {
-        const course = d.courseId ? courseIndex.byId.get(d.courseId) : undefined;
-        return {
-          courseId: d.courseId,
-          courseName: course?.nameZh ?? d.courseName.trim(),
-          teacher: course?.teacher ?? d.teacher.trim(),
-          sweet: d.sweet, cool: d.cool, push: d.push, content: d.content,
-          text: d.text.trim(),
-          semester: d.semester || semester.trim() || undefined,
-          sourceUrl: sourceUrl.trim() || undefined,
-          sourceLabel: sourceLabel.trim() || "外部來源",
-          createdBy,
-        };
-      }), existingNotes);
-      setMessage(
-        `已儲存 ${result.saved.length} 筆外部參考分數、` +
-        `${noteResult.saved.length} 筆評價內文到後台「評價整理」（前台不顯示）` +
-        (result.duplicates.length || noteResult.duplicates.length
-          ? `；重複跳過：分數 ${result.duplicates.length} 筆、內文 ${noteResult.duplicates.length} 筆。` : "。") +
-        (result.saved.some((s) => s.status === "pending") ? "未對應課程者標記為待對應，可在評價整理補對應。" : "")
-      );
-      // 儲存成功：清除草稿與表單，避免刷新後又還原已匯入的內容
-      clearDraft(MANUAL_IMPORT_DRAFT_KEY);
-      setDrafts([]);
-      setText(""); setSourceUrl(""); setSourceLabel("Dcard"); setSemester("");
-      setRestoredAt(null); setDraftSavedAt(null);
-      await reload();
-    } catch {
-      setMessage("儲存失敗，請確認管理員權限與 Firebase 設定後再試。");
+      const result = await saveExternalScores(
+        valid.filter((d) => d.sweet != null || d.cool != null || d.push != null || d.content != null)
+          .map(toScoreItem), existing);
+      anySaved = anySaved || result.saved.length > 0;
+      scoreText = `外部參考分數：儲存 ${result.saved.length} 筆` +
+        (result.duplicates.length ? `、已匯入過跳過 ${result.duplicates.length} 筆` : "") +
+        (result.saved.some((x) => x.status === "pending") ? "（含待對應）" : "");
+    } catch (e) {
+      anyError = true;
+      const code = (e as { code?: string })?.code ?? (e instanceof Error ? e.message : String(e));
+      console.error("saveExternalScores failed", e);
+      scoreText = `外部參考分數儲存失敗（${code}）`;
+    }
+    try {
+      const noteResult = await savePrivateNotes(valid.map(toNoteItem), existingNotes);
+      anySaved = anySaved || noteResult.saved.length > 0;
+      noteText = `評價內文：儲存 ${noteResult.saved.length} 筆` +
+        (noteResult.duplicates.length ? `、已匯入過跳過 ${noteResult.duplicates.length} 筆` : "");
+    } catch (e) {
+      anyError = true;
+      const code = (e as { code?: string })?.code ?? (e instanceof Error ? e.message : String(e));
+      console.error("savePrivateNotes failed", e);
+      noteText = `評價內文儲存失敗（${code}）`;
     } finally { setBusy(false); }
+
+    const summary = `${scoreText}；${noteText}。`;
+    if (anyError) {
+      // 失敗不清除草稿，可修正後再按一次
+      setSaveMessage({ ok: false, text: `${summary}草稿已保留，請確認管理員登入狀態與網路後再試。` });
+      await reload();
+      return;
+    }
+    if (!anySaved) {
+      // 全部重複：明確告知且保留畫面，不要默默清空讓人以為沒反應
+      setSaveMessage({ ok: false, text: `${summary}這批都已匯入過，沒有新增。若要重新匯入，請先在下方已匯入清單刪除舊筆，或更換來源連結。` });
+      await reload();
+      return;
+    }
+    setSaveMessage({ ok: true, text: summary });
+    setMessage(summary);
+    // 儲存成功：清除草稿與表單，避免刷新後又還原已匯入的內容
+    clearDraft(MANUAL_IMPORT_DRAFT_KEY);
+    setDrafts([]);
+    setText(""); setSourceUrl(""); setSourceLabel("Dcard"); setSemester("");
+    setRestoredAt(null); setDraftSavedAt(null);
+    await reload();
   }
 
   return (
@@ -430,6 +484,12 @@ export default function ManualImport({
           <button className="btn" disabled={!canEdit || busy || parsing} onClick={handleSave}>
             {busy ? "儲存中…" : `確認儲存 ${drafts.length} 筆`}
           </button>
+        </p>
+      )}
+      {saveMessage && (
+        <p className="small" role="alert"
+          style={{ color: saveMessage.ok ? "#2b8a3e" : "#c92a2a", fontWeight: 600 }}>
+          {saveMessage.text}
         </p>
       )}
 

@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.2.2";
+export const APP_VERSION = "1.2.3";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.2.3",
+    date: "2026-12-30",
+    title: "修復手動匯入儲存無回饋",
+    items: [
+      "修復後台手動匯入按「確認儲存」看起來沒反應：儲存結果改顯示在按鈕旁，成功會寫明儲存幾筆、重複跳過幾筆。",
+      "儲存失敗會顯示錯誤原因並保留草稿，可修正後再按一次；整批都已匯入過時會明確提示，不再默默清空。",
+    ],
+  },
   {
     version: "1.2.2",
     date: "2026-12-30",
