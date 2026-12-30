@@ -54,7 +54,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div>
+    <div className="form-narrow">
       <h1>學校信箱登入</h1>
       <p className="muted">
         輸入你的 {SCHOOL_EMAIL_DOMAIN} 信箱，我們寄一封驗證連結給你，點連結即可登入。

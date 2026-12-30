@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useAppData, toggleFav } from "@/lib/store";
 import { aggregate, hotScore } from "@/lib/aggregate";
@@ -20,6 +20,9 @@ function AdvancedSearch() {
   const [min, setMin] = useState<Record<ScoreKey, string>>({ sweet: "", easy: "", content: "", push: "" });
   const [sort, setSort] = useState<SortKey>("push");
   const [shown, setShown] = useState(PAGE);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  // 桌機寬度預設展開篩選（左側欄）；手機維持收合
+  useEffect(() => { if (window.innerWidth >= 1024) setFiltersOpen(true); }, []);
 
   const depts = useMemo(() => [...new Set(data.courses.map((c) => c.dept))].sort(), [data.courses]);
   const semesters = useMemo(() => [...new Set(data.courses.flatMap((c) => c.semesters ?? (c.semester ? [c.semester] : [])))].sort().reverse(), [data.courses]);
@@ -51,7 +54,9 @@ function AdvancedSearch() {
     <div>
       <h1>{q.trim() ? "搜尋結果" : "進階搜尋"}</h1>
       <input placeholder="關鍵字：課名或老師" value={q} onChange={(e) => setQ(e.target.value)} />
-      <details style={{ marginTop: 12 }}>
+      <div className="search-layout">
+      <details className="filter-panel" open={filtersOpen}
+        onToggle={(e) => setFiltersOpen((e.target as HTMLDetailsElement).open)}>
         <summary>篩選與排序</summary>
         <label>系所／開課單位</label>
         <select value={dept} onChange={(e) => setDept(e.target.value)}>
@@ -82,12 +87,17 @@ function AdvancedSearch() {
           <option value="count">評價篇數</option><option value="latest">最新評價</option><option value="hot">熱門</option>
         </select>
       </details>
+      <div className="search-results">
       <p className="muted small">共 {list.length} 門課</p>
+      <div className="card-grid">
       {list.slice(0, shown).map((c) => (
         <CourseCard key={c.id} course={c} a={byCourse.get(c.id)!} fav={data.favs.has(c.id)}
           onFav={() => { toggleFav(c.id); data.refresh(); }} />
       ))}
+      </div>
       {shown < list.length && <button className="btn secondary" onClick={() => setShown(shown + PAGE)}>載入更多</button>}
+      </div>
+      </div>
     </div>
   );
 }

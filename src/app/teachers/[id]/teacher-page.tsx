@@ -28,11 +28,13 @@ export default function TeacherPage() {
       </div>
       <h2>開過的課程</h2>
       {courses.length === 0 && <p className="muted">目錄中找不到這位老師的課程。</p>}
+      <div className="card-grid">
       {courses.map((c) => (
         <CourseCard key={c.id} course={c}
           a={aggregate(data.reviews.filter((r) => r.courseId === c.id))}
           fav={data.favs.has(c.id)} onFav={() => { toggleFav(c.id); data.refresh(); }} />
       ))}
+      </div>
       <p><Link href="/rankings">看老師排行榜 →</Link></p>
     </div>
   );

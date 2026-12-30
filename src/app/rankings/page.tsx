@@ -29,6 +29,7 @@ export default function Rankings() {
         <button className={tab === "courses" ? "tab active" : "tab"} onClick={() => setTab("courses")}>課程推分榜</button>
         <button className={tab === "teachers" ? "tab active" : "tab"} onClick={() => setTab("teachers")}>老師推分榜</button>
       </div>
+      <div className="rank-grid">
       {tab === "courses" && courseRows.map(({ c, a }, i) => (
         <a key={c.id} href={`/courses/${encodeURIComponent(c.id)}/`} className="rank-row">
           <span><b>{i + 1}.</b> {c.nameZh}<span className="muted small">・{c.teacher}・{a.count} 則</span></span>
@@ -41,6 +42,7 @@ export default function Rankings() {
           <span className="push-num" style={{ fontSize: 22 }}>{fmt(a.push)}</span>
         </a>
       ))}
+      </div>
       {((tab === "courses" && courseRows.length === 0) || (tab === "teachers" && teacherRows.length === 0)) && (
         <p className="muted">還沒有達到 {RANKING_MIN_REVIEWS} 則評價的項目。</p>
       )}

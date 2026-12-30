@@ -30,6 +30,7 @@ export default function Home() {
 
   return (
     <div>
+      <section className="hero">
       <h1>選課前，先看學長姐怎麼推</h1>
       <input placeholder="搜尋課名或老師…" value={q} onChange={(e) => setQ(e.target.value)} />
       <p className="small"><Link href="/courses" style={{ color: "#c2255c", fontWeight: 700 }}>進階搜尋 →</Link>
@@ -37,22 +38,28 @@ export default function Home() {
       {data.catalogSource === "sample" && !data.loading && (
         <p className="demo-tag">目前為範例目錄與示範評價；執行 npm run sync:catalog 可載入真實課程目錄</p>
       )}
+      </section>
       {q.trim() && (
         <>
           <h2>搜尋結果</h2>
           {results.length === 0 && <p className="muted">找不到符合的課程。</p>}
+          <div className="card-grid">
           {results.map((c) => (
             <CourseCard key={c.id} course={c} a={byCourse.get(c.id)!} fav={data.favs.has(c.id)}
               onFav={() => { toggleFav(c.id); data.refresh(); }} />
           ))}
+          </div>
         </>
       )}
       <h2>熱門課程</h2>
+      <div className="card-grid">
       {hot.map((c) => (
         <CourseCard key={c.id} course={c} a={hotAgg(c.id)} fav={data.favs.has(c.id)}
           onFav={() => { toggleFav(c.id); data.refresh(); }} />
       ))}
+      </div>
       <h2>最新心得</h2>
+      <div className="review-grid">
       {latest.map((r) => (
         <div key={r.id}>
           <p className="small muted" style={{ marginBottom: 4 }}>
@@ -63,6 +70,7 @@ export default function Home() {
             onReport={async () => { await reportReview(r, data.reviews, "其他"); data.refresh(); }} />
         </div>
       ))}
+      </div>
       <p><Link href="/rankings" style={{ color: "#c2255c", fontWeight: 700 }}>看課程與老師排行榜 →</Link></p>
     </div>
   );

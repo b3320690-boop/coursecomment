@@ -36,6 +36,8 @@ export default function CoursePage() {
         <a href={`/teachers/${encodeURIComponent(course.teacher)}/`} style={{ color: "#c2255c", fontWeight: 700 }}>{course.teacher}</a>
         ・{course.dept}
       </p>
+      <div className="detail-layout">
+      <div className="detail-side">
       <div className="card row between">
         <div>
           <ScoreBadges a={a} />
@@ -81,6 +83,8 @@ export default function CoursePage() {
         </div>
       )}
       <p><Link className="btn" href={`/post?course=${encodeURIComponent(course.id)}`}>我也要評分</Link></p>
+      </div>
+      <div className="detail-main">
       <h2>評價與心得</h2>
       {reviews.length === 0 && <p className="muted">還沒有評價，來當第一個推的人。</p>}
       {reviews.slice(0, shown).map((r) => (
@@ -92,6 +96,8 @@ export default function CoursePage() {
           }} />
       ))}
       {shown < reviews.length && <button className="btn secondary" onClick={() => setShown(shown + PAGE)}>載入更多評價</button>}
+      </div>
+      </div>
     </div>
   );
 }

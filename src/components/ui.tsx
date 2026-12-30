@@ -21,6 +21,22 @@ export function BottomNav() {
   );
 }
 
+export function TopNav() {
+  const path = usePathname();
+  const item = (href: string, label: string) => (
+    <Link href={href} className={path === href ? "top-nav-item active" : "top-nav-item"}>{label}</Link>
+  );
+  return (
+    <nav className="top-nav" aria-label="主導覽">
+      {item("/", "首頁")}
+      {item("/rankings", "排行榜")}
+      {item("/favorites", "收藏")}
+      {item("/my", "我的")}
+      <Link href="/post" className="nav-post top-post" aria-label="評分">＋評分</Link>
+    </nav>
+  );
+}
+
 export function ScoreBadges({ a }: { a: Aggregate }) {
   return (
     <span className="badges">

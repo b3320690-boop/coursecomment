@@ -1,6 +1,6 @@
 export default function Rules() {
   return (
-    <div>
+    <div className="form-narrow">
       <h1>使用規則</h1>
       <ul>
         <li>禁止人身攻擊、歧視與騷擾言論。</li>

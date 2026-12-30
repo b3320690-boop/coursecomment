@@ -38,6 +38,7 @@ export default function MyPage() {
       <p><Link href="/favorites">我的收藏 →</Link>・<Link href="/rules">使用規則</Link></p>
       <h2>我的文章</h2>
       {mine.length === 0 && <p className="muted">還沒有發表評價。</p>}
+      <div className="review-grid">
       {mine.map((r) => (
         <div key={r.id}>
           <p className="small muted" style={{ marginBottom: 4 }}>
@@ -56,6 +57,7 @@ export default function MyPage() {
           </p>
         </div>
       ))}
+      </div>
     </div>
   );
 }

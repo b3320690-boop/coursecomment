@@ -107,7 +107,7 @@ function PostForm() {
   }
 
   return (
-    <div>
+    <div className="form-narrow">
       <h1>{editing ? "編輯評價" : "評分"}</h1>
       <h2>1. 選擇課程</h2>
       {course ? (

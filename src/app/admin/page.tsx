@@ -81,7 +81,7 @@ export default function AdminPage() {
       <h1>管理後台</h1>
       {!firebaseEnabled && <p className="demo-tag">本機示範模式：正式環境需以管理員帳號登入（見 docs/ADMIN.md）</p>}
       {admin && <p className="small muted">管理員：{auth.user?.email}・角色 {admin.role}</p>}
-      <div className="grid2">
+      <div className="grid2 stats-grid">
         <div className="card"><b>{published.length}</b><div className="muted small">上架中評價</div></div>
         <div className="card"><b>{hidden.length}</b><div className="muted small">待處理（自動隱藏）</div></div>
         <div className="card"><b>{data.courses.length}</b><div className="muted small">目錄課程</div></div>
