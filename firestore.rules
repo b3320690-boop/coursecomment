@@ -73,6 +73,8 @@ service cloud.firestore {
         && d.courseName is string && d.teacher is string && d.sourceLabel is string
         && (d.get('semester', null) == null || d.semester is string)
         && (d.get('sourceUrl', null) == null || d.sourceUrl is string)
+        && (d.get('fingerprint', null) == null
+            || (d.fingerprint is string && d.fingerprint.size() <= 64))
         && !('text' in d) && !('author' in d) && !('nickname' in d);
     }
     match /externalScores/{id} {
@@ -89,6 +91,8 @@ service cloud.firestore {
         && (d.courseId == null || d.courseId is string)
         && d.courseName is string && d.teacher is string
         && d.text is string && d.text.size() <= 100000
+        && (d.get('fingerprint', null) == null
+            || (d.fingerprint is string && d.fingerprint.size() <= 64))
         && d.sourceLabel is string;
     }
     match /privateNotes/{id} {

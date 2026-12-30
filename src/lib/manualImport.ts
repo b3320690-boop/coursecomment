@@ -785,12 +785,40 @@ export function autoMatch(matches: CourseMatch[], candidateTeacher = ""): Course
   return top.course;
 }
 
-/** 去重鍵：同一來源連結 + 同一課程只匯入一次。 */
+/**
+ * 內容指紋：評價內文（正規化）+ 分數 + 成績的雜湊。
+ * 沒有來源連結時用它判重：不同文章評同一門課、內容不同 → 指紋不同 → 兩筆都保留；
+ * 同一篇文章重複貼上 → 指紋相同 → 跳過。只存雜湊，不存內文到公開集合。
+ */
+export function contentFingerprint(input: {
+  text?: string; sweet: number | null; cool: number | null;
+  content?: number | null; push: number | null; grade?: string;
+}): string {
+  const raw = [normalizeText(input.text ?? ""), input.sweet ?? "", input.cool ?? "",
+    input.content ?? "", input.push ?? "", input.grade ?? ""].join("|");
+  let h1 = 0x811c9dc5, h2 = 5381;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = (Math.imul(h2, 33) ^ c) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+
+/**
+ * 去重鍵：只有「同一來源連結 + 同一課程」算重複匯入；
+ * 不同來源連結的同課程是不同人的評價，兩筆都保留計入平均。
+ * 沒有來源連結時改用內容指紋判重；舊紀錄兩者都沒有時以 id 為鍵，永遠不誤擋新匯入。
+ */
 export function externalScoreKey(
-  s: Pick<ExternalScore, "courseId" | "courseName" | "teacher" | "sourceUrl">
+  s: Pick<ExternalScore, "courseId" | "courseName" | "teacher" | "sourceUrl"> &
+    { fingerprint?: string; id?: string }
 ): string {
   const coursePart = s.courseId ?? `${normKey(s.courseName)}|${normKey(s.teacher)}`;
-  return `${(s.sourceUrl ?? "").trim().toLowerCase()}::${coursePart}`;
+  const url = (s.sourceUrl ?? "").trim().toLowerCase();
+  if (url) return `url::${url}::${coursePart}`;
+  if (s.fingerprint) return `fp::${s.fingerprint}::${coursePart}`;
+  return `legacy::${s.id ?? Math.random().toString(36).slice(2)}::${coursePart}`;
 }
 
 export function aggregateExternalScores(list: ExternalScore[]) {
@@ -809,4 +837,31 @@ export function aggregateExternalScores(list: ExternalScore[]) {
       .filter((s) => s.sourceUrl)
       .map((s) => ({ url: s.sourceUrl as string, label: s.sourceLabel })),
   };
+}
+
+/** 從貼上文字擷取來源連結（優先 Dcard 連結），供批次匯入自動帶入。 */
+export function extractSourceUrl(text: string): string | undefined {
+  const urls = text.match(/https?:\/\/[^\s<>"'）)]+/g) ?? [];
+  const cleaned = urls.map((u) => u.replace(/[，。；、]+$/, ""));
+  return cleaned.find((u) => /dcard\.tw/i.test(u)) ?? cleaned[0];
+}
+
+/** 批次貼上多篇文章：以單獨一行 ===（或 ＝＝＝）分隔。 */
+export function splitBatchArticles(text: string): string[] {
+  return text
+    .split(/^\s*(?:={3,}|＝{3,})\s*$/m)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** 批次匯入時是否需要管理員逐筆確認（其餘高信心自動選定、收合摘要）。 */
+export function candidateNeedsReview(
+  c: Pick<ImportCandidate, "warnings" | "unresolvedScores" | "confidence" | "courseName">,
+  courseId: string | null,
+  duplicate: boolean
+): boolean {
+  return duplicate || !courseId || !c.courseName.trim() ||
+    (c.warnings?.length ?? 0) > 0 ||
+    (c.unresolvedScores?.length ?? 0) > 0 ||
+    c.confidence < 0.6;
 }

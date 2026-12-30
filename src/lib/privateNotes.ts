@@ -1,7 +1,7 @@
 "use client";
 import type { PrivateNote } from "./types";
 import { getDb, firebaseEnabled } from "./firebase";
-import { externalScoreKey } from "./manualImport";
+import { externalScoreKey, contentFingerprint } from "./manualImport";
 import { ensureCourseAliases, resolveCourseId } from "./catalogAliases";
 
 /**
@@ -42,17 +42,16 @@ export interface SaveNotesResult {
 }
 
 /**
- * 批次儲存匯入的評價內文；同一來源連結+課程已存在時跳過，避免重複整理。
- * 沒有來源連結時以課程+內文開頭去重，手動新增不走這裡。
+ * 批次儲存匯入的評價內文；同一來源連結+課程已存在時跳過（不同文章同課程兩筆都保留）。
+ * 沒有來源連結時以內容指紋（內文+分數）去重，手動新增不走這裡。
  */
 export async function savePrivateNotes(
   items: Omit<PrivateNote, "id" | "createdAt" | "updatedAt">[],
   existing: PrivateNote[]
 ): Promise<SaveNotesResult> {
-  const keyOf = (n: Pick<PrivateNote, "courseId" | "courseName" | "teacher" | "sourceUrl" | "text">) =>
-    n.sourceUrl?.trim()
-      ? externalScoreKey(n)
-      : `${externalScoreKey(n)}::${n.text.trim().slice(0, 60)}`;
+  // 同來源連結+同課程才算重複；無連結用內容指紋（舊筆記無指紋時以內文即時計算）
+  const keyOf = (n: PrivateNote | Omit<PrivateNote, "id" | "createdAt" | "updatedAt">) =>
+    externalScoreKey({ ...n, fingerprint: n.fingerprint ?? contentFingerprint(n) });
   const seen = new Set(existing.map(keyOf));
   const saved: PrivateNote[] = [];
   const duplicates: PrivateNote[] = [];

@@ -146,6 +146,8 @@ export interface ExternalScore {
   grade?: string; // 修課成績（文章寫的，如 A+、90分）；不計入平均
   semester?: string;
   sourceUrl?: string;
+  /** 內容指紋（內文+分數雜湊）：無來源連結時判重用，不同文章同課程不誤跳過 */
+  fingerprint?: string;
   sourceLabel: string; // 例如 Dcard
   status: ExternalScoreStatus;
   createdBy: string; // 管理員 uid 或 demo
@@ -172,6 +174,7 @@ export interface PrivateNote {
   text: string; // 評價內文（私人整理用）
   semester?: string;
   sourceUrl?: string;
+  fingerprint?: string; // 內容指紋（無來源連結時判重）
   sourceLabel: string;
   createdBy: string; // 管理員 uid 或 demo
   createdAt: number;

@@ -6,7 +6,7 @@ import {
 import { deptLabel, GRADE_OPTIONS, type Course, ExternalScore, ExternalScoreStatus } from "@/lib/types";
 import {
   parseManualImport, matchCourses, autoMatch, externalScoreKey, computeAutoPush,
-  buildCourseIndex, searchCourses,
+  buildCourseIndex, searchCourses, extractSourceUrl, splitBatchArticles, candidateNeedsReview, contentFingerprint,
   type CourseIndex, type ImportCandidate,
 } from "@/lib/manualImport";
 import {
@@ -28,6 +28,53 @@ interface ManualImportDraft {
   sourceLabel: string;
   semester: string;
   drafts: Draft[];
+  mode?: "single" | "batch";
+  batchText?: string;
+  batchSourceUrl?: string;
+  queue?: BatchArticle[];
+  batchDrafts?: BatchDraft[];
+}
+
+interface BatchArticle {
+  text: string;
+  sourceUrl: string;
+  sourceLabel: string;
+  semester: string;
+}
+
+interface BatchDraft extends Draft {
+  articleIndex: number;
+  sourceUrl: string;
+  sourceLabel: string;
+  semesterFallback: string;
+  include: boolean;
+  duplicate: boolean;
+}
+
+function normalizeDraft(x: Partial<Draft> | null | undefined): Draft {
+  return {
+    courseName: typeof x?.courseName === "string" ? x.courseName : "",
+    teacher: typeof x?.teacher === "string" ? x.teacher : "",
+    sweet: typeof x?.sweet === "number" ? x.sweet : null,
+    cool: typeof x?.cool === "number" ? x.cool : null,
+    push: typeof x?.push === "number" ? x.push : null,
+    content: typeof x?.content === "number" ? x.content : null,
+    semester: typeof x?.semester === "string" ? x.semester : undefined,
+    confidence: typeof x?.confidence === "number" ? x.confidence : 0,
+    warnings: Array.isArray(x?.warnings) ? x.warnings.filter((w) => typeof w === "string") : [],
+    scoreConversions: Array.isArray(x?.scoreConversions)
+      ? x.scoreConversions.filter((c) => typeof c === "string") : undefined,
+    unresolvedScores: Array.isArray(x?.unresolvedScores)
+      ? x.unresolvedScores.filter((u) =>
+          u && ["sweet", "cool", "content", "push"].includes(u.field) &&
+          typeof u.value === "number")
+      : undefined,
+    headerHint: typeof x?.headerHint === "string" ? x.headerHint : "",
+    text: typeof x?.text === "string" ? x.text : "",
+    courseId: typeof x?.courseId === "string" ? x.courseId : null,
+    pushAuto: x?.pushAuto === true ? true : undefined,
+    grade: typeof x?.grade === "string" && x.grade ? x.grade : undefined,
+  };
 }
 
 const fmtScore = (v: number | null) => (v == null ? "—" : v.toFixed(1));
@@ -118,7 +165,7 @@ const DraftCard = memo(function DraftCard({
           </p>
         );
       })}
-      {duplicate && <p className="small" style={{ color: "#c2255c" }}>⚠ 與既有匯入重複（同一來源連結＋課程），儲存時會跳過。</p>}
+      {duplicate && <p className="small" style={{ color: "#c2255c" }}>⚠ 與既有匯入重複（同一來源連結＋課程，或無連結但內容相同），儲存時會跳過。不同文章評同一門課不會被跳過。</p>}
       <div className="grid2">
         <div>
           <label>課名</label>
@@ -541,6 +588,16 @@ export default function ManualImport({
   const [saveMessage, setSaveMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [parsing, setParsing] = useState(false);
+  const [mode, setMode] = useState<"single" | "batch">("single");
+  const [batchText, setBatchText] = useState("");
+  const [batchSourceUrl, setBatchSourceUrl] = useState("");
+  const [queue, setQueue] = useState<BatchArticle[]>([]);
+  const [batchDrafts, setBatchDrafts] = useState<BatchDraft[]>([]);
+  const [batchMessage, setBatchMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [expandedBatch, setExpandedBatch] = useState<number[]>([]);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const batchTextRef = useRef<HTMLTextAreaElement>(null);
+  const lastParsedText = useRef("");
   const [restoredAt, setRestoredAt] = useState<number | null>(null);
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const draftHydrated = useRef(false);
@@ -555,28 +612,21 @@ export default function ManualImport({
       setSourceLabel(typeof d.sourceLabel === "string" && d.sourceLabel ? d.sourceLabel : "Dcard");
       setSemester(typeof d.semester === "string" ? d.semester : "");
       // 草稿候選欄位正規化：缺欄位補預設，避免舊/損壞草稿讓儲存流程 throw 沒反應
-      setDrafts(Array.isArray(d.drafts) ? d.drafts.map((x) => ({
-        courseName: typeof x?.courseName === "string" ? x.courseName : "",
-        teacher: typeof x?.teacher === "string" ? x.teacher : "",
-        sweet: typeof x?.sweet === "number" ? x.sweet : null,
-        cool: typeof x?.cool === "number" ? x.cool : null,
-        push: typeof x?.push === "number" ? x.push : null,
-        content: typeof x?.content === "number" ? x.content : null,
-        semester: typeof x?.semester === "string" ? x.semester : undefined,
-        confidence: typeof x?.confidence === "number" ? x.confidence : 0,
-        warnings: Array.isArray(x?.warnings) ? x.warnings.filter((w) => typeof w === "string") : [],
-        scoreConversions: Array.isArray(x?.scoreConversions)
-          ? x.scoreConversions.filter((c) => typeof c === "string") : undefined,
-        unresolvedScores: Array.isArray(x?.unresolvedScores)
-          ? x.unresolvedScores.filter((u) =>
-              u && ["sweet", "cool", "content", "push"].includes(u.field) &&
-              typeof u.value === "number")
-          : undefined,
-        headerHint: typeof x?.headerHint === "string" ? x.headerHint : "",
-        text: typeof x?.text === "string" ? x.text : "",
-        courseId: typeof x?.courseId === "string" ? x.courseId : null,
-        pushAuto: x?.pushAuto === true ? true : undefined,
-        grade: typeof x?.grade === "string" && x.grade ? x.grade : undefined,
+      setDrafts(Array.isArray(d.drafts) ? d.drafts.map(normalizeDraft) : []);
+      lastParsedText.current = typeof d.text === "string" ? d.text : "";
+      setMode(d.mode === "batch" ? "batch" : "single");
+      setBatchText(typeof d.batchText === "string" ? d.batchText : "");
+      setBatchSourceUrl(typeof d.batchSourceUrl === "string" ? d.batchSourceUrl : "");
+      setQueue(Array.isArray(d.queue) ? d.queue.filter((a) => a && typeof a.text === "string")
+        .map((a) => ({ text: a.text, sourceUrl: a.sourceUrl ?? "", sourceLabel: a.sourceLabel || "Dcard", semester: a.semester ?? "" })) : []);
+      setBatchDrafts(Array.isArray(d.batchDrafts) ? d.batchDrafts.map((x) => ({
+        ...normalizeDraft(x),
+        articleIndex: typeof x?.articleIndex === "number" ? x.articleIndex : 0,
+        sourceUrl: typeof x?.sourceUrl === "string" ? x.sourceUrl : "",
+        sourceLabel: typeof x?.sourceLabel === "string" && x.sourceLabel ? x.sourceLabel : "Dcard",
+        semesterFallback: typeof x?.semesterFallback === "string" ? x.semesterFallback : "",
+        include: x?.include !== false,
+        duplicate: x?.duplicate === true,
       })) : []);
       setRestoredAt(stored.savedAt);
       setDraftSavedAt(stored.savedAt);
@@ -588,7 +638,8 @@ export default function ManualImport({
   useEffect(() => {
     if (!draftHydrated.current) return;
     const empty = !text.trim() && drafts.length === 0 && !sourceUrl.trim() &&
-      !semester.trim() && (sourceLabel.trim() === "" || sourceLabel.trim() === "Dcard");
+      !semester.trim() && (sourceLabel.trim() === "" || sourceLabel.trim() === "Dcard") &&
+      !batchText.trim() && queue.length === 0 && batchDrafts.length === 0;
     const t = setTimeout(() => {
       if (empty) {
         clearDraft(MANUAL_IMPORT_DRAFT_KEY);
@@ -596,17 +647,20 @@ export default function ManualImport({
       } else {
         const savedAt = saveDraft<ManualImportDraft>(MANUAL_IMPORT_DRAFT_KEY, {
           text, sourceUrl, sourceLabel, semester, drafts,
+          mode, batchText, batchSourceUrl, queue, batchDrafts,
         });
         if (savedAt) setDraftSavedAt(savedAt);
       }
     }, 500);
     return () => clearTimeout(t);
-  }, [text, sourceUrl, sourceLabel, semester, drafts]);
+  }, [text, sourceUrl, sourceLabel, semester, drafts, mode, batchText, batchSourceUrl, queue, batchDrafts]);
 
   const clearImportDraft = useCallback(() => {
     clearDraft(MANUAL_IMPORT_DRAFT_KEY);
     setText(""); setSourceUrl(""); setSourceLabel("Dcard"); setSemester("");
-    setDrafts([]); setRestoredAt(null); setDraftSavedAt(null);
+    setDrafts([]); setQueue([]); setBatchDrafts([]); setBatchText(""); setBatchSourceUrl("");
+    lastParsedText.current = "";
+    setRestoredAt(null); setDraftSavedAt(null);
     setMessage("已清除暫存草稿。");
   }, []);
 
@@ -628,6 +682,7 @@ export default function ManualImport({
       const key = externalScoreKey({
         courseId: d.courseId, courseName: d.courseName, teacher: d.teacher,
         sourceUrl: sourceUrl.trim() || undefined,
+        fingerprint: contentFingerprint(d),
       });
       const dup = existingKeys.has(key) || seen.has(key);
       seen.add(key);
@@ -635,39 +690,40 @@ export default function ManualImport({
     });
   }, [drafts, existingKeys, sourceUrl]);
 
-  async function handleParse() {
-    const candidates = parseManualImport(text);
-    if (!candidates.length) {
-      setDrafts([]);
-      setMessage("沒有解析出課程與分數，請確認貼上內容包含課名與甜/涼/推薦分數（支援「推薦程度：5/5」「甜度 5/5」等寫法）。");
-      return;
-    }
-    // 分批計算對應並讓出主執行緒，解析多門時畫面不凍結
-    setParsing(true);
-    setMessage(`解析出 ${candidates.length} 門課，正在對應課程…`);
+  const parseToDrafts = useCallback(async (raw: string): Promise<Draft[]> => {
+    const candidates = parseManualImport(raw);
     const next: Draft[] = [];
     for (let i = 0; i < candidates.length; i++) {
       const c = candidates[i];
-      next.push({
-        ...c,
-        courseId: autoMatch(matchCourses(c, courseIndex), c.teacher)?.id ?? null,
-      });
-      if (i % 4 === 3) {
-        setDrafts([...next]);
-        await new Promise((r) => setTimeout(r, 0));
-      }
+      next.push({ ...c, courseId: autoMatch(matchCourses(c, courseIndex), c.teacher)?.id ?? null });
+      if (i % 4 === 3) await new Promise((r) => setTimeout(r, 0));
     }
+    return next;
+  }, [courseIndex]);
+
+  const handleParse = useCallback(async () => {
+    lastParsedText.current = text;
+    const found = extractSourceUrl(text);
+    if (found && !sourceUrl.trim()) setSourceUrl(found);
+    setParsing(true);
+    const next = await parseToDrafts(text);
     setDrafts(next);
     setParsing(false);
-    const missingCount = candidates.filter((c) => c.sweet == null || c.cool == null || c.push == null).length;
-    const noTeacher = candidates.filter((c) => !c.teacher).length;
-    setMessage(
-      `解析出 ${candidates.length} 門課，請逐筆確認課程對應、分數與評價內文後再儲存。` +
-      `分數會顯示在課程頁；評價內文只存後台私人整理，前台不顯示。` +
-      (missingCount ? `其中 ${missingCount} 門有分數留空（文章沒寫就不猜，可手動補）。` : "") +
-      (noTeacher ? `${noTeacher} 門未辨識到老師。` : "")
-    );
-  }
+    if (!next.length) {
+      setMessage("沒有解析出課程與分數，請確認貼上內容包含課名與甜/涼/推薦分數（支援「推薦程度：5/5」「甜度 5/5」等寫法）。");
+      return;
+    }
+    const review = next.filter((d) => candidateNeedsReview(d, d.courseId, false)).length;
+    setMessage(`解析出 ${next.length} 門課（自動對應 ${next.length - review} 門、需確認 ${review} 門），確認後按「確認儲存」或 Ctrl+Enter。`);
+  }, [text, sourceUrl, parseToDrafts]);
+
+  // 單篇加速：貼上後停頓約 0.7 秒自動解析，不用按解析按鈕；
+  // 已還原草稿的文字不重解析，避免覆蓋已修正的候選。
+  useEffect(() => {
+    if (mode !== "single" || !canEdit || !text.trim() || text === lastParsedText.current) return;
+    const t = setTimeout(() => { void handleParse(); }, 700);
+    return () => clearTimeout(t);
+  }, [text, mode, canEdit, handleParse]);
 
   const updateDraft = useCallback((i: number, patch: Partial<Draft>) => {
     setDrafts((ds) => ds.map((d, j) => (j === i ? { ...d, ...patch } : d)));
@@ -675,32 +731,20 @@ export default function ManualImport({
   const removeDraft = useCallback((i: number) => {
     setDrafts((ds) => ds.filter((_, j) => j !== i));
   }, []);
+  const updateBatchDraft = useCallback((i: number, patch: Partial<Draft>) => {
+    setBatchDrafts((ds) => ds.map((d, j) => (j === i ? { ...d, ...patch } : d)));
+  }, []);
+  const removeBatchDraft = useCallback((i: number) => {
+    setBatchDrafts((ds) => ds.filter((_, j) => j !== i));
+  }, []);
 
-  async function handleSave() {
-    // 先給即時回饋，避免按了像沒反應；任何錯誤都顯示在按鈕旁
-    // 無分母 >5 的分數未確認前擋下儲存，避免把 10 分制的 8 直接存成 8 分被規則拒絕
-    const unresolved = drafts.flatMap((d, i) =>
-      (d.unresolvedScores ?? []).map((u) =>
-        `候選 ${i + 1}「${d.courseName || "未命名"}」${{ sweet: "甜", cool: "涼", content: "料", push: "推" }[u.field]} ${u.value}`));
-    if (unresolved.length) {
-      setSaveMessage({
-        ok: false,
-        text: `有 ${unresolved.length} 筆分數未寫分母待確認（${unresolved.join("；")}），` +
-          "請在候選卡片點一鍵換算，或手動填入 5 分制分數後再儲存。",
-      });
-      return;
-    }
-    setSaveMessage({ ok: true, text: "儲存中…" });
-    const valid = drafts.filter((d) => (d.courseName ?? "").trim() &&
-      (d.sweet != null || d.cool != null || d.push != null || (d.text ?? "").trim()));
-    if (valid.length === 0) {
-      setSaveMessage({ ok: false, text: "沒有可儲存的候選（需課名與至少一項分數或評價內文）。" });
-      return;
-    }
-    setBusy(true);
-    const pushOf = (d: Draft) =>
-      d.push ?? computeAutoPush(d.sweet ?? null, d.cool ?? null, d.content ?? null);
-    const toScoreItem = (d: Draft) => {
+  interface SaveEntry { draft: Draft; sourceUrl: string; sourceLabel: string; semester: string }
+  /** 單篇與批次共用儲存：逐筆寫入、重複跳過、待對應存 pending，回傳彙總與失敗課名。 */
+  const saveEntries = useCallback(async (entries: SaveEntry[]) => {
+    const valid = entries.filter(({ draft: d }) => (d.courseName ?? "").trim() &&
+      (d.sweet != null || d.cool != null || d.push != null || d.content != null || (d.text ?? "").trim()));
+    const pushOf = (d: Draft) => d.push ?? computeAutoPush(d.sweet ?? null, d.cool ?? null, d.content ?? null);
+    const base = ({ draft: d, sourceUrl: su, sourceLabel: sl, semester: sem }: SaveEntry) => {
       const course = d.courseId ? courseIndex.byId.get(d.courseId) : undefined;
       return {
         courseId: d.courseId,
@@ -709,90 +753,177 @@ export default function ManualImport({
         sweet: d.sweet ?? null, cool: d.cool ?? null, push: pushOf(d), content: d.content ?? null,
         pushAuto: d.push == null || d.pushAuto === true,
         grade: d.grade && d.grade !== "其他/不透露" ? d.grade : undefined,
-        semester: d.semester || semester.trim() || undefined,
-        sourceUrl: sourceUrl.trim() || undefined,
-        sourceLabel: sourceLabel.trim() || "外部來源",
-        status: d.courseId ? ("active" as const) : ("pending" as const),
+        fingerprint: contentFingerprint({ ...d, push: pushOf(d) }),
+        semester: d.semester || sem.trim() || undefined,
+        sourceUrl: su.trim() || undefined,
+        sourceLabel: sl.trim() || "外部來源",
         createdBy,
       };
     };
-    const toNoteItem = (d: Draft) => {
-      const course = d.courseId ? courseIndex.byId.get(d.courseId) : undefined;
-      return {
-        courseId: d.courseId,
-        courseName: course?.nameZh ?? d.courseName.trim(),
-        teacher: course?.teacher ?? (d.teacher ?? "").trim(),
-        sweet: d.sweet ?? null, cool: d.cool ?? null, push: pushOf(d), content: d.content ?? null,
-        pushAuto: d.push == null || d.pushAuto === true,
-        grade: d.grade && d.grade !== "其他/不透露" ? d.grade : undefined,
-        text: (d.text ?? "").trim(),
-        semester: d.semester || semester.trim() || undefined,
-        sourceUrl: sourceUrl.trim() || undefined,
-        sourceLabel: sourceLabel.trim() || "外部來源",
-        createdBy,
-      };
-    };
-    // 分數與私人筆記分開儲存：一邊失敗不掩蓋另一邊結果，錯誤原因直接顯示
-    let scoreText = "";
-    let noteText = "";
-    let anySaved = false;
-    let anyError = false;
+    let scoreText = "", noteText = "", anySaved = false, anyError = false;
+    const failedNames = new Set<string>();
     try {
       const result = await saveExternalScores(
-        valid.filter((d) => d.sweet != null || d.cool != null || d.push != null || d.content != null)
-          .map(toScoreItem), existing);
+        valid.filter(({ draft: d }) => d.sweet != null || d.cool != null || d.push != null || d.content != null)
+          .map((e) => ({ ...base(e), status: e.draft.courseId ? ("active" as const) : ("pending" as const) })),
+        existing);
       anySaved = anySaved || result.saved.length > 0;
       if (result.failed.length) anyError = true;
+      result.failed.forEach((f) => failedNames.add(f.courseName));
       scoreText = `外部參考分數：儲存 ${result.saved.length} 筆` +
-        (result.duplicates.length ? `、已匯入過跳過 ${result.duplicates.length} 筆` : "") +
-        (result.failed.length
-          ? `、失敗 ${result.failed.length} 筆（${result.failed.map((f) => `${f.courseName}：${f.error}`).join("；")}）`
-          : "") +
+        (result.duplicates.length ? `、同來源重複跳過 ${result.duplicates.length} 筆（不同文章同課程會保留）` : "") +
+        (result.failed.length ? `、失敗 ${result.failed.length} 筆（${result.failed.map((f) => `${f.courseName}：${f.error}`).join("；")}）` : "") +
         (result.saved.some((x) => x.status === "pending") ? "（含待對應）" : "");
     } catch (e) {
       anyError = true;
       const code = (e as { code?: string })?.code ?? (e instanceof Error ? e.message : String(e));
       console.error("saveExternalScores failed", e);
       scoreText = `外部參考分數儲存失敗（${code}）`;
+      valid.forEach(({ draft: d }) => failedNames.add(d.courseName.trim()));
     }
     try {
-      const noteResult = await savePrivateNotes(valid.map(toNoteItem), existingNotes);
+      const noteResult = await savePrivateNotes(
+        valid.map((e) => ({ ...base(e), text: (e.draft.text ?? "").trim() })), existingNotes);
       anySaved = anySaved || noteResult.saved.length > 0;
       if (noteResult.failed.length) anyError = true;
+      noteResult.failed.forEach((f) => failedNames.add(f.courseName));
       noteText = `評價內文：儲存 ${noteResult.saved.length} 筆` +
-        (noteResult.duplicates.length ? `、已匯入過跳過 ${noteResult.duplicates.length} 筆` : "") +
-        (noteResult.failed.length
-          ? `、失敗 ${noteResult.failed.length} 筆（${noteResult.failed.map((f) => `${f.courseName}：${f.error}`).join("；")}）`
-          : "");
+        (noteResult.duplicates.length ? `、同來源重複跳過 ${noteResult.duplicates.length} 筆` : "") +
+        (noteResult.failed.length ? `、失敗 ${noteResult.failed.length} 筆（${noteResult.failed.map((f) => `${f.courseName}：${f.error}`).join("；")}）` : "");
     } catch (e) {
       anyError = true;
       const code = (e as { code?: string })?.code ?? (e instanceof Error ? e.message : String(e));
       console.error("savePrivateNotes failed", e);
       noteText = `評價內文儲存失敗（${code}）`;
-    } finally { setBusy(false); }
+      valid.forEach(({ draft: d }) => failedNames.add(d.courseName.trim()));
+    }
+    return { summary: `${scoreText}；${noteText}。`, anySaved, anyError, failedNames, validCount: valid.length };
+  }, [courseIndex, createdBy, existing, existingNotes]);
 
-    const summary = `${scoreText}；${noteText}。`;
-    if (anyError) {
-      // 失敗不清除草稿，可修正後再按一次
-      setSaveMessage({ ok: false, text: `${summary}草稿已保留，修正失敗筆後再按一次儲存（已成功的會自動跳過）。` });
+  async function handleSave() {
+    const unresolved = drafts.flatMap((d, i) =>
+      (d.unresolvedScores ?? []).map((u) =>
+        `候選 ${i + 1}「${d.courseName || "未命名"}」${{ sweet: "甜", cool: "涼", content: "料", push: "推" }[u.field]} ${u.value}`));
+    if (unresolved.length) {
+      setSaveMessage({ ok: false, text: `有 ${unresolved.length} 筆分數未寫分母待確認（${unresolved.join("；")}），請在候選卡片點一鍵換算，或手動填入 5 分制分數後再儲存。` });
+      return;
+    }
+    setSaveMessage({ ok: true, text: "儲存中…" });
+    setBusy(true);
+    const r = await saveEntries(drafts.map((draft) => ({ draft, sourceUrl, sourceLabel, semester })));
+    setBusy(false);
+    if (r.validCount === 0) {
+      setSaveMessage({ ok: false, text: "沒有可儲存的候選（需課名與至少一項分數或評價內文）。" });
+      return;
+    }
+    if (r.anyError) {
+      setSaveMessage({ ok: false, text: `${r.summary}草稿已保留，修正失敗筆後再按一次儲存（已成功的會自動跳過）。` });
       await reload();
       return;
     }
-    if (!anySaved) {
-      // 全部重複：明確告知且保留畫面，不要默默清空讓人以為沒反應
-      setSaveMessage({ ok: false, text: `${summary}這批都已匯入過，沒有新增。若要重新匯入，請先在下方已匯入清單刪除舊筆，或更換來源連結。` });
+    if (!r.anySaved) {
+      setSaveMessage({ ok: false, text: `${r.summary}這批都是同來源重複，沒有新增（不同文章評同一門課會正常保留）。若要重新匯入，請先在下方已匯入清單刪除舊筆，或更換來源連結。` });
       await reload();
       return;
     }
-    setSaveMessage({ ok: true, text: summary });
-    setMessage(summary);
-    // 儲存成功：清除草稿與表單，避免刷新後又還原已匯入的內容
-    clearDraft(MANUAL_IMPORT_DRAFT_KEY);
+    setSaveMessage({ ok: true, text: `${r.summary}可直接貼下一篇。` });
+    setMessage(r.summary);
     setDrafts([]);
     setText(""); setSourceUrl(""); setSourceLabel("Dcard"); setSemester("");
-    setRestoredAt(null); setDraftSavedAt(null);
+    lastParsedText.current = "";
+    setRestoredAt(null);
     await reload();
+    textRef.current?.focus();
   }
+
+  // ---- 批次匯入 ----
+  function addToQueue(articles: { text: string; sourceUrl?: string }[]) {
+    const items = articles.map((a) => ({
+      text: a.text.trim(),
+      sourceUrl: (a.sourceUrl ?? "").trim() || extractSourceUrl(a.text) || "",
+      sourceLabel: "Dcard",
+      semester: "",
+    })).filter((a) => a.text);
+    if (!items.length) return;
+    setQueue((q) => [...q, ...items]);
+    setBatchMessage({ ok: true, text: `已加入 ${items.length} 篇到佇列，可繼續貼下一篇，或按「全部解析」。` });
+  }
+
+  function handleAddBatchText() {
+    const parts = splitBatchArticles(batchText);
+    if (!parts.length) return;
+    addToQueue(parts.map((text) => ({ text, sourceUrl: parts.length === 1 ? batchSourceUrl : undefined })));
+    setBatchText(""); setBatchSourceUrl("");
+    batchTextRef.current?.focus();
+  }
+
+  async function handleFiles(files: FileList | File[]) {
+    const list = [...files].filter((f) => /\.txt$/i.test(f.name) || f.type.startsWith("text/"));
+    const articles: { text: string }[] = [];
+    for (const f of list) articles.push(...splitBatchArticles(await f.text()).map((text) => ({ text })));
+    if (articles.length) addToQueue(articles);
+    else setBatchMessage({ ok: false, text: "沒有讀到 .txt 檔內容。" });
+  }
+
+  async function handleParseBatch() {
+    if (!queue.length) return;
+    setParsing(true);
+    setBatchMessage({ ok: true, text: `正在解析 ${queue.length} 篇…` });
+    const seen = new Set(existingKeys);
+    const all: BatchDraft[] = [];
+    for (let ai = 0; ai < queue.length; ai++) {
+      const article = queue[ai];
+      const draftsOfArticle = await parseToDrafts(article.text);
+      for (const d of draftsOfArticle) {
+        const key = externalScoreKey({ courseId: d.courseId, courseName: d.courseName, teacher: d.teacher, sourceUrl: article.sourceUrl || undefined, fingerprint: contentFingerprint(d) });
+        const duplicate = seen.has(key);
+        seen.add(key);
+        all.push({ ...d, articleIndex: ai, sourceUrl: article.sourceUrl, sourceLabel: article.sourceLabel,
+          semesterFallback: article.semester, duplicate,
+          include: !duplicate && !(d.unresolvedScores?.length) });
+      }
+    }
+    setBatchDrafts(all);
+    setExpandedBatch([]);
+    setParsing(false);
+    const review = all.filter((d) => candidateNeedsReview(d, d.courseId, d.duplicate)).length;
+    setBatchMessage({ ok: true, text: `共 ${queue.length} 篇、${all.length} 門：自動對應 ${all.length - review} 門、需確認 ${review} 門、重複 ${all.filter((d) => d.duplicate).length} 門。只需處理展開的需確認筆，其餘已勾選，按「一鍵儲存全部」。` });
+  }
+
+  async function handleSaveBatch() {
+    const included = batchDrafts.filter((d) => d.include);
+    const blocked = included.filter((d) => d.unresolvedScores?.length);
+    const toSave = included.filter((d) => !d.unresolvedScores?.length);
+    if (!toSave.length) {
+      setBatchMessage({ ok: false, text: "沒有勾選可儲存的筆數（未寫分母待確認的需先在展開卡片處理）。" });
+      return;
+    }
+    setBusy(true);
+    setBatchMessage({ ok: true, text: "儲存中…" });
+    const r = await saveEntries(toSave.map((d) => ({
+      draft: d, sourceUrl: d.sourceUrl, sourceLabel: d.sourceLabel, semester: d.semesterFallback })));
+    setBusy(false);
+    // 保留失敗、待確認與未勾選的筆可重試；成功與重複跳過的移除
+    const retained = batchDrafts.filter((d) =>
+      !d.include || (d.unresolvedScores?.length ?? 0) > 0 ||
+      r.failedNames.has((d.courseId ? courseIndex.byId.get(d.courseId)?.nameZh : undefined) ?? d.courseName.trim()));
+    setBatchDrafts(retained);
+    if (retained.length === 0) setQueue([]);
+    setBatchMessage({ ok: !r.anyError && blocked.length === 0,
+      text: r.summary + (blocked.length ? `另有 ${blocked.length} 筆未寫分母待確認，已保留。` : "") +
+        (retained.length ? `保留 ${retained.length} 筆可修正後再按一次儲存。` : "佇列已清空，可貼下一批。") });
+    await reload();
+    if (retained.length === 0) batchTextRef.current?.focus();
+  }
+
+  const batchStats = useMemo(() => ({
+    articles: queue.length,
+    total: batchDrafts.length,
+    review: batchDrafts.filter((d) => candidateNeedsReview(d, d.courseId, d.duplicate)).length,
+    duplicates: batchDrafts.filter((d) => d.duplicate).length,
+    included: batchDrafts.filter((d) => d.include).length,
+  }), [queue, batchDrafts]);
+
 
   return (
     <div>
@@ -816,12 +947,23 @@ export default function ManualImport({
           <button className="text-btn" onClick={clearImportDraft}>清除草稿</button>
         </p>
       )}
+      <div className="tabs" style={{ marginBottom: 10 }}>
+        <button className={mode === "single" ? "tab active" : "tab"} onClick={() => setMode("single")}>單篇匯入</button>
+        <button className={mode === "batch" ? "tab active" : "tab"} onClick={() => setMode("batch")}>
+          批次匯入{queue.length ? `（佇列 ${queue.length} 篇）` : ""}
+        </button>
+      </div>
+      {!canEdit && <p className="small muted">你的角色沒有內容管理權限（需 super 或 content）。</p>}
+
+      {mode === "single" && (<>
+      <p className="small muted">貼上文章後會自動解析（不用按按鈕），來源連結會自動擷取；儲存可用 Ctrl+Enter，存完自動清空方便貼下一篇。不同文章評同一門課是不同評價，兩筆都會保留。</p>
       <label>文章文字（分數公開顯示，評價內文只存後台私人整理）</label>
-      <textarea rows={8} value={text} onChange={(e) => setText(e.target.value)}
-        placeholder={"例如：\n傅安德 醫學學術英文表達\n甜度 5/5 涼度 4.5/5 推薦度 5/5\n\n或整篇心得文也可以：\n台灣海岸環境 曾以帆\n修課成績：A+\n推薦程度：5/5\n要點名，作業不多…（心得段落會存進後台私人整理）"} />
+      <textarea ref={textRef} rows={8} value={text} onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && drafts.length) void handleSave(); }}
+        placeholder={"例如：\n傅安德 醫學學術英文表達\n甜度 5/5 涼度 4.5/5 推薦度 5/5\n\n或整篇心得文也可以，貼上後自動解析…"} />
       <div className="grid2">
         <div>
-          <label>來源連結（選填）</label>
+          <label>來源連結（選填，貼上文章含連結會自動帶入）</label>
           <input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="https://…" />
         </div>
         <div>
@@ -832,21 +974,19 @@ export default function ManualImport({
       <label>學期（選填，如 1142）</label>
       <input value={semester} onChange={(e) => setSemester(e.target.value)} placeholder="1142" />
       <p>
-        <button className="btn" disabled={!canEdit || !text.trim() || parsing} onClick={handleParse}>
-          {parsing ? "解析對應中…" : "解析分數"}
+        <button className="btn secondary" disabled={!canEdit || !text.trim() || parsing} onClick={() => void handleParse()}>
+          {parsing ? "解析對應中…" : "重新解析"}
         </button>
       </p>
-      {!canEdit && <p className="small muted">你的角色沒有內容管理權限（需 super 或 content）。</p>}
       {message && <p className="small">{message}</p>}
-
       {drafts.map((d, i) => (
         <DraftCard key={i} draft={d} index={i} duplicate={duplicateFlags[i] ?? false}
           courseIndex={courseIndex} onUpdate={updateDraft} onRemove={removeDraft} />
       ))}
       {drafts.length > 0 && (
         <p>
-          <button className="btn" disabled={!canEdit || busy || parsing} onClick={handleSave}>
-            {busy ? "儲存中…" : `確認儲存 ${drafts.length} 筆`}
+          <button className="btn" disabled={!canEdit || busy || parsing} onClick={() => void handleSave()}>
+            {busy ? "儲存中…" : `確認儲存 ${drafts.length} 筆（Ctrl+Enter）`}
           </button>
         </p>
       )}
@@ -856,6 +996,103 @@ export default function ManualImport({
           {saveMessage.text}
         </p>
       )}
+      </>)}
+
+      {mode === "batch" && (<>
+      <p className="small muted">
+        連續貼多篇文章一次處理：貼一篇按「加入佇列」再貼下一篇，或一次貼多篇用單獨一行 === 分隔，
+        也可以拖放／選取多個 .txt 檔。文章含 Dcard 連結會自動當來源。不同文章評同一門課兩筆都保留，只有同來源重複才跳過。
+      </p>
+      <div onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => { e.preventDefault(); void handleFiles(e.dataTransfer.files); }}>
+        <label>批次文章（可拖放 .txt 檔到這裡）</label>
+        <textarea ref={batchTextRef} rows={8} value={batchText} onChange={(e) => setBatchText(e.target.value)}
+          onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") handleAddBatchText(); }}
+          placeholder={"貼上一篇文章按「加入佇列」，或多篇用 === 分隔一次貼上…"} />
+      </div>
+      <label>這篇來源連結（選填，文章含連結會自動擷取）</label>
+      <input value={batchSourceUrl} onChange={(e) => setBatchSourceUrl(e.target.value)} placeholder="https://www.dcard.tw/…" />
+      <div className="row gap wrap" style={{ marginTop: 8 }}>
+        <button className="btn" disabled={!canEdit || !batchText.trim()} onClick={handleAddBatchText}>
+          加入佇列（Ctrl+Enter）
+        </button>
+        <label className="btn secondary" style={{ cursor: "pointer" }}>
+          選取 .txt 檔（可多選）
+          <input type="file" accept=".txt,text/plain" multiple hidden
+            onChange={(e) => { if (e.target.files) void handleFiles(e.target.files); e.target.value = ""; }} />
+        </label>
+        <button className="btn" disabled={!canEdit || !queue.length || parsing} onClick={() => void handleParseBatch()}>
+          {parsing ? "解析中…" : `全部解析（${queue.length} 篇）`}
+        </button>
+      </div>
+      {queue.length > 0 && (
+        <div className="card">
+          <b>佇列 {queue.length} 篇</b>
+          {queue.map((a, i) => (
+            <p key={i} className="small">
+              第 {i + 1} 篇：{a.text.replace(/\s+/g, " ").slice(0, 40)}…
+              {a.sourceUrl ? `（來源 ${a.sourceUrl}）` : "（無來源連結，以內容指紋判重）"}
+              <button className="text-btn" onClick={() => setQueue(queue.filter((_, j) => j !== i))}>移除</button>
+            </p>
+          ))}
+        </div>
+      )}
+      {batchMessage && (
+        <p className="small" role="alert" style={{ color: batchMessage.ok ? "#2b8a3e" : "#c92a2a", fontWeight: 600 }}>
+          {batchMessage.text}
+        </p>
+      )}
+      {batchDrafts.length > 0 && (
+        <>
+          <p className="small">
+            總覽：共 {batchStats.articles} 篇、{batchStats.total} 門，自動對應 {batchStats.total - batchStats.review} 門、
+            需確認 {batchStats.review} 門、同來源重複 {batchStats.duplicates} 門，已勾選儲存 {batchStats.included} 筆。
+            只有需確認的展開，其餘收合。
+          </p>
+          <p>
+            <button className="btn" disabled={!canEdit || busy} onClick={() => void handleSaveBatch()}>
+              {busy ? "儲存中…" : `一鍵儲存全部（已勾選 ${batchStats.included} 筆）`}
+            </button>
+          </p>
+          {batchDrafts.map((d, i) => {
+            const review = candidateNeedsReview(d, d.courseId, d.duplicate);
+            const expanded = review || expandedBatch.includes(i);
+            const course = d.courseId ? courseIndex.byId.get(d.courseId) : undefined;
+            return (
+              <div key={i}>
+                <div className="card" style={{ padding: "8px 12px" }}>
+                  <label style={{ display: "flex", gap: 8, alignItems: "center", margin: 0 }}>
+                    <input type="checkbox" checked={d.include} style={{ width: "auto" }}
+                      onChange={(e) => setBatchDrafts(batchDrafts.map((x, j) => j === i ? { ...x, include: e.target.checked } : x))} />
+                    <span className="small">
+                      第 {d.articleIndex + 1} 篇・<b>{course?.nameZh ?? d.courseName}</b>・{course?.teacher ?? d.teacher}
+                      ・甜 {fmtScore(d.sweet)} 涼 {fmtScore(d.cool)} 料 {fmtScore(d.content)} 推 {fmtScore(d.push)}
+                      {d.grade ? `・成績 ${d.grade}` : ""}
+                      {d.duplicate ? "・⚠ 同來源重複，儲存會跳過" : review ? "・⚠ 需確認" : "・✓ 自動對應"}
+                    </span>
+                    {!review && (
+                      <button className="text-btn" onClick={() =>
+                        setExpandedBatch(expanded ? expandedBatch.filter((x) => x !== i) : [...expandedBatch, i])}>
+                        {expanded ? "收合" : "展開修改"}
+                      </button>
+                    )}
+                  </label>
+                </div>
+                {expanded && (
+                  <DraftCard draft={d} index={i} duplicate={d.duplicate}
+                    courseIndex={courseIndex} onUpdate={updateBatchDraft} onRemove={removeBatchDraft} />
+                )}
+              </div>
+            );
+          })}
+          <p>
+            <button className="btn" disabled={!canEdit || busy} onClick={() => void handleSaveBatch()}>
+              {busy ? "儲存中…" : `一鍵儲存全部（已勾選 ${batchStats.included} 筆）`}
+            </button>
+          </p>
+        </>
+      )}
+      </>)}
 
       <ExistingList existing={existing} existingNotes={existingNotes} courseIndex={courseIndex} canEdit={canEdit} onChanged={reload} />
     </div>
