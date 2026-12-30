@@ -8,6 +8,8 @@ import {
 import {
   loadExternalScores, saveExternalScores, setExternalScoreStatus, deleteExternalScore,
 } from "@/lib/externalScores";
+import { loadPrivateNotes, savePrivateNotes } from "@/lib/privateNotes";
+import type { PrivateNote } from "@/lib/types";
 
 interface Draft extends ImportCandidate {
   courseId: string | null;
@@ -21,9 +23,9 @@ const parseScoreInput = (v: string): number | null => {
 };
 
 /**
- * 管理後台手動匯入外部分數：
- * 管理員貼上文章文字 → 系統只截取課程與甜/涼/推 → 預覽修正課程對應 → 儲存。
- * 只存分數與來源連結，不存文章全文、不存作者身分；
+ * 管理後台手動匯入：
+ * 管理員貼上文章文字 → 系統截取課程、甜/涼/推與每門課評價內文 → 預覽修正 → 儲存。
+ * 分數存 externalScores 顯示在課程頁；評價內文只存 privateNotes 私人整理，前台不顯示。
  * 外部參考分數與站內評價分開，不計入站內平均與排行榜。
  */
 export default function ManualImport({
@@ -39,11 +41,13 @@ export default function ManualImport({
   const [semester, setSemester] = useState("");
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [existing, setExisting] = useState<ExternalScore[]>([]);
+  const [existingNotes, setExistingNotes] = useState<PrivateNote[]>([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function reload() {
     try { setExisting(await loadExternalScores()); } catch { /* 後台清單讀取失敗時保持空 */ }
+    try { setExistingNotes(await loadPrivateNotes()); } catch { /* 私人筆記讀取失敗時保持空 */ }
   }
   useEffect(() => { void reload(); }, []);
 
@@ -63,7 +67,8 @@ export default function ManualImport({
     const missingCount = candidates.filter((c) => c.sweet == null || c.cool == null || c.push == null).length;
     const noTeacher = candidates.filter((c) => !c.teacher).length;
     setMessage(
-      `解析出 ${candidates.length} 門課，請逐筆確認課程對應與分數後再儲存。原文不會被保存。` +
+      `解析出 ${candidates.length} 門課，請逐筆確認課程對應、分數與評價內文後再儲存。` +
+      `分數會顯示在課程頁；評價內文只存後台私人整理，前台不顯示。` +
       (missingCount ? `其中 ${missingCount} 門有分數留空（文章沒寫就不猜，可手動補）。` : "") +
       (noTeacher ? `${noTeacher} 門未辨識到老師。` : "")
     );
@@ -81,11 +86,14 @@ export default function ManualImport({
   }
 
   async function handleSave() {
-    const valid = drafts.filter((d) => d.courseName.trim() && (d.sweet != null || d.cool != null || d.push != null));
-    if (valid.length === 0) { setMessage("沒有可儲存的候選（需課名與至少一項分數）。"); return; }
+    const valid = drafts.filter((d) => d.courseName.trim() &&
+      (d.sweet != null || d.cool != null || d.push != null || d.text.trim()));
+    if (valid.length === 0) { setMessage("沒有可儲存的候選（需課名與至少一項分數或評價內文）。"); return; }
     setBusy(true);
     try {
-      const result = await saveExternalScores(valid.map((d) => {
+      const result = await saveExternalScores(valid
+        .filter((d) => d.sweet != null || d.cool != null || d.push != null)
+        .map((d) => {
         const course = courses.find((c) => c.id === d.courseId);
         return {
           courseId: d.courseId,
@@ -99,10 +107,26 @@ export default function ManualImport({
           createdBy,
         };
       }), existing);
+      const noteResult = await savePrivateNotes(valid.map((d) => {
+        const course = courses.find((c) => c.id === d.courseId);
+        return {
+          courseId: d.courseId,
+          courseName: course?.nameZh ?? d.courseName.trim(),
+          teacher: course?.teacher ?? d.teacher.trim(),
+          sweet: d.sweet, cool: d.cool, push: d.push,
+          text: d.text.trim(),
+          semester: semester.trim() || undefined,
+          sourceUrl: sourceUrl.trim() || undefined,
+          sourceLabel: sourceLabel.trim() || "外部來源",
+          createdBy,
+        };
+      }), existingNotes);
       setMessage(
-        `已儲存 ${result.saved.length} 筆外部參考分數` +
-        (result.duplicates.length ? `；${result.duplicates.length} 筆與既有來源+課程重複，已跳過。` : "。") +
-        (result.saved.some((s) => s.status === "pending") ? "未對應課程者標記為待對應，不會顯示在課程頁。" : "")
+        `已儲存 ${result.saved.length} 筆外部參考分數、` +
+        `${noteResult.saved.length} 筆評價內文到後台「評價整理」（前台不顯示）` +
+        (result.duplicates.length || noteResult.duplicates.length
+          ? `；重複跳過：分數 ${result.duplicates.length} 筆、內文 ${noteResult.duplicates.length} 筆。` : "。") +
+        (result.saved.some((s) => s.status === "pending") ? "未對應課程者標記為待對應，可在評價整理補對應。" : "")
       );
       setDrafts([]);
       setText("");
@@ -116,14 +140,13 @@ export default function ManualImport({
     <div>
       <h2>手動匯入外部分數</h2>
       <p className="small muted">
-        貼上文章文字，系統只截取課程與甜／涼／推分數供你確認；
-        <b>不保存文章全文、不保存作者暱稱／卡稱</b>，只存分數與來源連結。
-        外部參考分數與站內評價分開顯示，不計入站內平均與排行榜，「料」留空。
-        請勿用爬蟲整批蒐集；原作者要求移除時，可在下方清單隱藏或刪除。
+        貼上文章文字，系統截取課程、甜／涼／推分數與每門課的評價內文供你確認。
+        分數會以「外部參考分數」顯示在課程頁；<b>評價內文只存進後台「評價整理」私人筆記，
+        前台不顯示、一般使用者看不到</b>。外部參考分數不計入站內平均與排行榜，「料」留空。
       </p>
-      <label>文章文字（僅供解析，不會保存）</label>
+      <label>文章文字（分數公開顯示，評價內文只存後台私人整理）</label>
       <textarea rows={8} value={text} onChange={(e) => setText(e.target.value)}
-        placeholder={"例如：\n傅安德 醫學學術英文表達\n甜度 5/5 涼度 4.5/5 推薦度 5/5\n\n或整篇心得文也可以：\n台灣海岸環境 曾以帆\n修課成績：A+\n推薦程度：5/5\n（心得段落會自動跳過）"} />
+        placeholder={"例如：\n傅安德 醫學學術英文表達\n甜度 5/5 涼度 4.5/5 推薦度 5/5\n\n或整篇心得文也可以：\n台灣海岸環境 曾以帆\n修課成績：A+\n推薦程度：5/5\n要點名，作業不多…（心得段落會存進後台私人整理）"} />
       <div className="grid2">
         <div>
           <label>來源連結（選填）</label>
@@ -180,6 +203,10 @@ export default function ManualImport({
                 <input value="" disabled placeholder="外部來源無此項" />
               </div>
             </div>
+            <label>評價內文（只存後台私人整理，前台不顯示，可編輯）</label>
+            <textarea rows={4} value={d.text}
+              onChange={(e) => updateDraft(i, { text: e.target.value })}
+              placeholder="這門課的評價內容；留空就不存私人筆記" />
             <label>對應課程</label>
             <select value={d.courseId ?? ""} onChange={(e) => updateDraft(i, { courseId: e.target.value || null })}>
               <option value="">待對應（不顯示在課程頁）</option>

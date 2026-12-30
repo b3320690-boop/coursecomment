@@ -1,9 +1,11 @@
 import type { Course, ExternalScore } from "./types";
 
 /**
- * 管理後台「手動匯入外部分數」解析器。
- * 管理員手動貼上文章文字，系統只截取課程對應與甜/涼/推分數；
- * 不保存文章全文、不保存作者暱稱/卡稱、不複製心得內容。
+ * 管理後台「手動匯入」解析器。
+ * 管理員手動貼上文章文字，系統截取課程對應、甜/涼/推分數，
+ * 以及每門課的評價內文段落。
+ * 分數存入公開的 externalScores（只存分數與來源連結）；
+ * 評價內文只存入管理員私人集合 privateNotes，前台不顯示、一般使用者讀不到。
  * 外部參考分數與站內評價分開，不計入站內平均與排行榜；「料」留空。
  * 本模組為純函式（無瀏覽器/Firebase 相依），可直接以 node 測試。
  */
@@ -19,6 +21,9 @@ export interface ImportCandidate {
   warnings: string[];
   /** 解析依據的標題行（僅供後台預覽修正，不寫入資料庫） */
   headerHint: string;
+  /** 該門課的評價內文段落（標題與分數之後、下一門課之前）；
+   *  只存入管理員私人集合，前台不顯示。可能為空字串。 */
+  text: string;
 }
 
 export interface CourseMatch {
@@ -154,37 +159,51 @@ function cleanHeaderLine(line: string): string {
     .trim();
 }
 
+interface CourseGuess {
+  courseName: string;
+  teacher: string;
+  headerHint: string;
+  /** 標題在 segment 中的起始位置（切評價內文邊界用）；找不到為 segment 長度 */
+  headerStart: number;
+}
+
 /** 從分數組之前的文字猜課名與老師；猜不準時留空並警告，交管理員修正，不亂配。 */
-function guessCourseTeacher(
-  segment: string
-): { courseName: string; teacher: string; headerHint: string } {
+function guessCourseTeacher(segment: string): CourseGuess {
   const labeledCourse = segment.match(/(?:課程名稱|課程|課名)\s*[:：]\s*([^\n,，;；]+?)(?=\s*(?:授課老師|授課教師|老師|教師|教授)\s*[:：]|\n|$)/);
   const labeledTeacher = segment.match(/(?:授課老師|授課教師|老師|教師|教授)\s*[:：]\s*([^\n,，;；]+)/);
   if (labeledCourse || labeledTeacher) {
+    const starts = [labeledCourse?.index, labeledTeacher?.index].filter(
+      (v): v is number => v != null
+    );
     return {
       courseName: cleanHeaderLine(labeledCourse?.[1] ?? ""),
       teacher: cleanHeaderLine(labeledTeacher?.[1] ?? "").replace(/(老師|教授)$/, "").trim(),
       headerHint: [labeledCourse?.[0], labeledTeacher?.[0]].filter(Boolean).join(" "),
+      headerStart: starts.length ? Math.min(...starts) : segment.length,
     };
   }
 
   // 從分數往回找標題行：跳過「修課成績：A+」、分類標題、分隔線與心得句子，
   // 第一個像標題的行就是這門課的標題（心得在分數之後，不會被誤抓）。
-  const lines = segment.split("\n").map(cleanHeaderLine);
+  const rawLines = segment.split("\n");
+  const lines = rawLines.map(cleanHeaderLine);
   let header = "";
+  let headerStart = segment.length;
+  let offset = 0;
+  const lineStarts = rawLines.map((l) => { const s = offset; offset += l.length + 1; return s; });
   for (let i = lines.length - 1; i >= 0; i--) {
-    if (looksLikeHeader(lines[i])) { header = lines[i]; break; }
+    if (looksLikeHeader(lines[i])) { header = lines[i]; headerStart = lineStarts[i]; break; }
   }
-  if (!header) return { courseName: "", teacher: "", headerHint: "" };
+  if (!header) return { courseName: "", teacher: "", headerHint: "", headerStart };
 
   // 「傅安德老師的醫學學術英文表達」
   let m = header.match(/^(.{2,5}?)(?:老師|教授)的(.+)$/);
-  if (m) return { teacher: m[1].trim(), courseName: m[2].trim(), headerHint: header };
+  if (m) return { teacher: m[1].trim(), courseName: m[2].trim(), headerHint: header, headerStart };
   // 「醫學學術英文表達(傅安德)」「醫學學術英文表達 - 傅安德」「醫學學術英文表達/傅安德」
   // 老師可多位以「、」分隔；括號內若不是人名（如「(二)」「(碩)」）視為課名的一部分
   m = header.match(/^(.+?)\s*(?:\(([^)]{2,20})\)|[-/—]\s*(.{2,20}))$/);
   if (m && looksLikeTeacher(m[2] ?? m[3])) {
-    return { courseName: m[1].trim(), teacher: (m[2] ?? m[3]).trim(), headerHint: header };
+    return { courseName: m[1].trim(), teacher: (m[2] ?? m[3]).trim(), headerHint: header, headerStart };
   }
   // 空格分隔，兩種順序都支援：
   // 「台灣海岸環境 曾以帆」「現今科技與社會 張玉泉、張美濙、于松桓」（課名 老師）
@@ -198,27 +217,39 @@ function guessCourseTeacher(
       return {
         courseName: tokens.slice(0, -1).join(" ") + parenTeacher[1],
         teacher: parenTeacher[2],
-        headerHint: header,
+        headerHint: header, headerStart,
       };
     }
     if (looksLikeTeacher(last) && tokens.slice(0, -1).join("").length >= 3) {
       return {
         courseName: tokens.slice(0, -1).join(" "),
         teacher: last.replace(/(老師|教授)$/, "").trim(),
-        headerHint: header,
+        headerHint: header, headerStart,
       };
     }
     if (looksLikeTeacher(tokens[0]) && tokens.slice(1).join("").length >= 3) {
-      return { teacher: tokens[0], courseName: tokens.slice(1).join(" "), headerHint: header };
+      return { teacher: tokens[0], courseName: tokens.slice(1).join(" "), headerHint: header, headerStart };
     }
   }
   // 只有課名
-  return { courseName: header, teacher: "", headerHint: header };
+  return { courseName: header, teacher: "", headerHint: header, headerStart };
+}
+
+/** 清理評價內文：去掉頭尾的分隔線/分類標題/成績行，壓縮多餘空行。 */
+function cleanBodyText(rawBody: string): string {
+  const lines = rawBody.split("\n").map((l) => l.trim());
+  const isJunk = (l: string) =>
+    !l || /^[-—_=~*]+$/.test(l) || CATEGORY_RE.test(l) ||
+    /^(修課成績|成績)\s*[:：]/.test(l);
+  while (lines.length && isJunk(lines[0])) lines.shift();
+  while (lines.length && isJunk(lines[lines.length - 1])) lines.pop();
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 8000);
 }
 
 /**
  * 解析貼上文字，輸出候選清單（一篇多課會拆成多筆）。
- * 只回傳課名/老師/分數，不回傳心得內容；headerHint 僅供預覽修正、不入庫。
+ * 回傳課名/老師/分數與該門課的評價內文（text，僅供管理員私人整理）；
+ * headerHint 僅供預覽修正、不入庫。
  */
 export function parseManualImport(raw: string): ImportCandidate[] {
   const text = normalizeText(raw ?? "");
@@ -230,20 +261,32 @@ export function parseManualImport(raw: string): ImportCandidate[] {
     const looksLikeCourse = /(?:課程名稱|課程|課名)\s*[:：]/.test(text)
       || (guess.headerHint.length <= 24 && !/[。，！？]/.test(guess.headerHint));
     if (!guess.courseName || !looksLikeCourse) return [];
+    const { headerStart, ...rest } = guess;
+    // 內文 = 標題行之後的文字
+    const afterHeader = text.slice(headerStart);
+    const nl = afterHeader.indexOf("\n");
     return [{
-      ...guess, sweet: null, cool: null, push: null,
+      ...rest, sweet: null, cool: null, push: null,
+      text: nl >= 0 ? cleanBodyText(afterHeader.slice(nl + 1)) : "",
       confidence: 0.2, warnings: ["未辨識到任何分數，請手動填寫或確認格式"],
     }];
   }
 
-  const candidates: ImportCandidate[] = [];
-  let prevEnd = 0;
-  for (const cluster of clusters) {
+  // 先算每組分數的標題位置，內文邊界 = 本組分數結束 → 下一門課標題開始
+  const bounds = clusters.map((cluster, i) => {
     const start = Math.min(...cluster.map((h) => h.start));
     const end = Math.max(...cluster.map((h) => h.end));
-    const segment = text.slice(prevEnd, start);
-    prevEnd = end;
-    const guess = guessCourseTeacher(segment);
+    const segStart = i === 0 ? 0 : Math.max(...clusters[i - 1].map((h) => h.end));
+    const guess = guessCourseTeacher(text.slice(segStart, start));
+    return { cluster, start, end, guess, headerAbs: segStart + guess.headerStart };
+  });
+
+  const candidates: ImportCandidate[] = [];
+  for (let i = 0; i < bounds.length; i++) {
+    const { cluster, end } = bounds[i];
+    const { headerStart: _hs, ...guess } = bounds[i].guess;
+    const bodyEnd = i + 1 < bounds.length ? bounds[i + 1].headerAbs : text.length;
+    const bodyText = cleanBodyText(text.slice(end, Math.max(end, bodyEnd)));
     const scores: Record<ScoreField, number | null> = { sweet: null, cool: null, push: null };
     for (const h of cluster) scores[h.field] = h.value;
 
@@ -266,7 +309,7 @@ export function parseManualImport(raw: string): ImportCandidate[] {
       1,
       filled * 0.25 + (guess.courseName ? 0.2 : 0) + (guess.teacher ? 0.05 : 0)
     );
-    candidates.push({ ...guess, ...scores, confidence, warnings });
+    candidates.push({ ...guess, ...scores, text: bodyText, confidence, warnings });
   }
   return candidates;
 }

@@ -7,6 +7,7 @@ import { loadAdminProfile, adminCan } from "@/lib/account";
 import type { AdminProfile, Review, ReviewStatus } from "@/lib/types";
 import { firebaseEnabled } from "@/lib/firebase";
 import ManualImport from "@/components/manual-import";
+import PrivateNotes from "@/components/private-notes";
 
 /**
  * 管理後台：數據總覽、檢舉處理、文章搜尋管理。
@@ -20,6 +21,7 @@ export default function AdminPage() {
   const auth = useAuthState();
   const [admin, setAdmin] = useState<AdminProfile | null>(null);
   const [adminLoading, setAdminLoading] = useState(firebaseEnabled);
+  const [tab, setTab] = useState<"overview" | "import" | "notes">("overview");
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState<ReviewStatus | "all">("all");
 
@@ -88,6 +90,19 @@ export default function AdminPage() {
         <div className="card"><b>{new Set(data.courses.map((c) => c.teacher)).size}</b><div className="muted small">老師</div></div>
       </div>
 
+      <div className="tabs" style={{ marginTop: 16 }}>
+        {([["overview", "總覽與文章"], ["import", "手動匯入"], ["notes", "評價整理（私人）"]] as const).map(([v, label]) => (
+          <button key={v} className={tab === v ? "tab active" : "tab"} onClick={() => setTab(v)}>{label}</button>
+        ))}
+      </div>
+
+      {tab === "import" && (
+        <ManualImport courses={data.courses} canEdit={canContent} createdBy={auth.user?.uid ?? "demo"} />
+      )}
+      {tab === "notes" && (
+        <PrivateNotes courses={data.courses} canEdit={canContent} createdBy={auth.user?.uid ?? "demo"} />
+      )}
+      {tab === "overview" && (<>
       <h2>檢舉處理（自動隱藏待確認）</h2>
       {hidden.length === 0 && <p className="muted">目前沒有待處理文章。</p>}
       {hidden.map((r) => (
@@ -122,8 +137,6 @@ export default function AdminPage() {
         </div>
       ))}
 
-      <ManualImport courses={data.courses} canEdit={canContent} createdBy={auth.user?.uid ?? "demo"} />
-
       <h2>課程／老師合併與 API 同步（尚未串接）</h2>
       <div className="card">
         <p className="small muted">
@@ -144,6 +157,7 @@ export default function AdminPage() {
         建立/修改 admins/{`{uid}`} 文件（前端 rules 禁止直接寫入，免費版無 Cloud Function 代寫）。
         操作紀錄 auditLogs 待升級 Blaze 後補上。
       </p>
+      </>)}
     </div>
   );
 }

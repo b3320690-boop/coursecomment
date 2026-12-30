@@ -109,6 +109,28 @@ export interface ExternalScore {
   updatedAt: number;
 }
 
+/**
+ * 管理員私人評價整理筆記：手動匯入時擷取的評價內文，依課程分類。
+ * 只存 privateNotes 集合，firestore.rules 限定管理員（super/content）讀寫，
+ * 前台不讀取、不顯示，一般使用者完全看不到。
+ */
+export interface PrivateNote {
+  id: string;
+  courseId: string | null; // null = 待對應，之後可在整理頁補對應
+  courseName: string;
+  teacher: string;
+  sweet: number | null;
+  cool: number | null;
+  push: number | null;
+  text: string; // 評價內文（私人整理用）
+  semester?: string;
+  sourceUrl?: string;
+  sourceLabel: string;
+  createdBy: string; // 管理員 uid 或 demo
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface HomeSnapshot {
   updatedAt?: number; generatedAt?: string;
   courseCount?: number; teacherCount?: number; source?: string;

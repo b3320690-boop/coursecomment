@@ -1,0 +1,112 @@
+"use client";
+import type { PrivateNote } from "./types";
+import { getDb, firebaseEnabled } from "./firebase";
+import { externalScoreKey } from "./manualImport";
+
+/**
+ * 管理員私人評價整理資料層。
+ * Firestore: privateNotes 集合，rules 限定管理員（super/content）讀寫；
+ * 前台不讀取這個集合，一般使用者完全看不到。
+ * 未設定 Firebase 時用 localStorage 示範。
+ */
+const LS_KEY = "hkt-private-notes-v1";
+
+function readLocal(): PrivateNote[] {
+  try {
+    const v = localStorage.getItem(LS_KEY);
+    return v ? (JSON.parse(v) as PrivateNote[]) : [];
+  } catch { return []; }
+}
+function writeLocal(list: PrivateNote[]) {
+  localStorage.setItem(LS_KEY, JSON.stringify(list));
+}
+
+/** 後台清單：全部私人筆記，新到舊。 */
+export async function loadPrivateNotes(): Promise<PrivateNote[]> {
+  if (!firebaseEnabled) return readLocal().sort((a, b) => b.createdAt - a.createdAt);
+  const { collection, getDocs, query, orderBy, limit } = await import("firebase/firestore");
+  const snap = await getDocs(
+    query(collection(getDb()!, "privateNotes"), orderBy("createdAt", "desc"), limit(1000))
+  );
+  return snap.docs.map((d) => ({ ...(d.data() as PrivateNote), id: d.id }));
+}
+
+export interface SaveNotesResult {
+  saved: PrivateNote[];
+  duplicates: PrivateNote[];
+}
+
+/**
+ * 批次儲存匯入的評價內文；同一來源連結+課程已存在時跳過，避免重複整理。
+ * 沒有來源連結時以課程+內文開頭去重，手動新增不走這裡。
+ */
+export async function savePrivateNotes(
+  items: Omit<PrivateNote, "id" | "createdAt" | "updatedAt">[],
+  existing: PrivateNote[]
+): Promise<SaveNotesResult> {
+  const keyOf = (n: Pick<PrivateNote, "courseId" | "courseName" | "teacher" | "sourceUrl" | "text">) =>
+    n.sourceUrl?.trim()
+      ? externalScoreKey(n)
+      : `${externalScoreKey(n)}::${n.text.trim().slice(0, 60)}`;
+  const seen = new Set(existing.map(keyOf));
+  const saved: PrivateNote[] = [];
+  const duplicates: PrivateNote[] = [];
+  const now = Date.now();
+  for (const item of items) {
+    if (!item.text.trim()) continue;
+    const key = keyOf(item);
+    if (seen.has(key)) { duplicates.push({ ...item, id: "", createdAt: now, updatedAt: now }); continue; }
+    seen.add(key);
+    saved.push({ ...item, id: crypto.randomUUID(), createdAt: now, updatedAt: now });
+  }
+  if (saved.length === 0) return { saved, duplicates };
+
+  if (!firebaseEnabled) {
+    writeLocal([...saved, ...readLocal()]);
+    return { saved, duplicates };
+  }
+  const { doc, writeBatch } = await import("firebase/firestore");
+  const db = getDb()!;
+  const batch = writeBatch(db);
+  for (const n of saved) batch.set(doc(db, "privateNotes", n.id), n);
+  await batch.commit();
+  return { saved, duplicates };
+}
+
+/** 手動新增一筆（不去重）。 */
+export async function addPrivateNote(
+  item: Omit<PrivateNote, "id" | "createdAt" | "updatedAt">
+): Promise<PrivateNote> {
+  const now = Date.now();
+  const note: PrivateNote = { ...item, id: crypto.randomUUID(), createdAt: now, updatedAt: now };
+  if (!firebaseEnabled) {
+    writeLocal([note, ...readLocal()]);
+    return note;
+  }
+  const { doc, setDoc } = await import("firebase/firestore");
+  await setDoc(doc(getDb()!, "privateNotes", note.id), note);
+  return note;
+}
+
+export async function updatePrivateNote(
+  id: string,
+  patch: Partial<Omit<PrivateNote, "id" | "createdAt">>,
+  all: PrivateNote[]
+): Promise<void> {
+  const updatedAt = Date.now();
+  if (!firebaseEnabled) {
+    writeLocal(all.map((n) => (n.id === id ? { ...n, ...patch, updatedAt } : n)));
+    return;
+  }
+  const { doc, updateDoc } = await import("firebase/firestore");
+  await updateDoc(doc(getDb()!, "privateNotes", id), { ...patch, updatedAt });
+}
+
+export async function deletePrivateNote(id: string, all: PrivateNote[]): Promise<void> {
+  if (!firebaseEnabled) {
+    writeLocal(all.filter((n) => n.id !== id));
+    return;
+  }
+  const { doc, deleteDoc } = await import("firebase/firestore");
+  await deleteDoc(doc(getDb()!, "privateNotes", id));
+}

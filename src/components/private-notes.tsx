@@ -1,0 +1,267 @@
+"use client";
+import { useEffect, useMemo, useState } from "react";
+import type { Course, PrivateNote } from "@/lib/types";
+import {
+  loadPrivateNotes, addPrivateNote, updatePrivateNote, deletePrivateNote,
+} from "@/lib/privateNotes";
+
+const fmtScore = (v: number | null) => (v == null ? "—" : v.toFixed(1));
+const fmtDate = (t: number) =>
+  new Date(t).toLocaleDateString("zh-TW", { year: "numeric", month: "2-digit", day: "2-digit" });
+const parseScoreInput = (v: string): number | null => {
+  const n = parseFloat(v);
+  return Number.isFinite(n) && n >= 1 && n <= 5 ? Math.round(n * 10) / 10 : null;
+};
+
+interface CourseGroup {
+  key: string;
+  courseId: string | null;
+  courseName: string;
+  teacher: string;
+  notes: PrivateNote[];
+}
+
+/**
+ * 後台私人評價整理：依課程分類瀏覽手動匯入的評價內文。
+ * 資料在 privateNotes 集合，只有管理員看得到，前台不顯示。
+ */
+export default function PrivateNotes({
+  courses, canEdit, createdBy,
+}: {
+  courses: Course[];
+  canEdit: boolean;
+  createdBy: string;
+}) {
+  const [notes, setNotes] = useState<PrivateNote[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [q, setQ] = useState("");
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
+  // 手動新增
+  const [addSearch, setAddSearch] = useState("");
+  const [addCourseId, setAddCourseId] = useState<string | null>(null);
+  const [addText, setAddText] = useState("");
+  const [addScores, setAddScores] = useState<{ sweet: number | null; cool: number | null; push: number | null }>(
+    { sweet: null, cool: null, push: null }
+  );
+  const [addSourceUrl, setAddSourceUrl] = useState("");
+  // 編輯中
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
+  const [editScores, setEditScores] = useState<{ sweet: number | null; cool: number | null; push: number | null }>(
+    { sweet: null, cool: null, push: null }
+  );
+  const [reassignSearch, setReassignSearch] = useState("");
+
+  async function reload() {
+    try { setNotes(await loadPrivateNotes()); }
+    catch { setMessage("私人筆記讀取失敗，請確認管理員權限。"); }
+    finally { setLoading(false); }
+  }
+  useEffect(() => { void reload(); }, []);
+
+  const groups = useMemo<CourseGroup[]>(() => {
+    const map = new Map<string, CourseGroup>();
+    for (const n of notes) {
+      const key = n.courseId ?? `pending|${n.courseName}|${n.teacher}`;
+      const g = map.get(key) ?? {
+        key, courseId: n.courseId, courseName: n.courseName, teacher: n.teacher, notes: [],
+      };
+      g.notes.push(n);
+      map.set(key, g);
+    }
+    return [...map.values()].sort((a, b) =>
+      b.notes.length - a.notes.length || a.courseName.localeCompare(b.courseName, "zh-TW"));
+  }, [notes]);
+
+  const filteredGroups = groups.filter((g) =>
+    !q.trim() || (g.courseName + g.teacher).includes(q.trim()));
+  const selected = groups.find((g) => g.key === selectedKey) ?? null;
+
+  const searchCourses = (term: string) =>
+    term.trim()
+      ? courses.filter((c) => (c.nameZh + c.teacher + c.dept).includes(term.trim())).slice(0, 8)
+      : [];
+
+  async function handleAdd() {
+    const course = courses.find((c) => c.id === addCourseId);
+    if (!course || !addText.trim()) { setMessage("請先選課程並填寫評價內容。"); return; }
+    try {
+      await addPrivateNote({
+        courseId: course.id, courseName: course.nameZh, teacher: course.teacher,
+        ...addScores, text: addText.trim(),
+        sourceUrl: addSourceUrl.trim() || undefined, sourceLabel: "手動筆記", createdBy,
+      });
+      setAddText(""); setAddSourceUrl("");
+      setAddScores({ sweet: null, cool: null, push: null });
+      setMessage("已新增一筆私人筆記。");
+      setSelectedKey(course.id);
+      await reload();
+    } catch { setMessage("新增失敗，請確認管理員權限。"); }
+  }
+
+  async function handleSaveEdit(n: PrivateNote) {
+    try {
+      await updatePrivateNote(n.id, { text: editText.trim(), ...editScores }, notes);
+      setEditingId(null);
+      setMessage("已儲存修改。");
+      await reload();
+    } catch { setMessage("儲存失敗，請確認管理員權限。"); }
+  }
+
+  async function handleReassign(n: PrivateNote, course: Course) {
+    try {
+      await updatePrivateNote(n.id, {
+        courseId: course.id, courseName: course.nameZh, teacher: course.teacher,
+      }, notes);
+      setReassignSearch("");
+      setMessage(`已對應到「${course.nameZh}・${course.teacher}」。`);
+      setSelectedKey(course.id);
+      await reload();
+    } catch { setMessage("對應失敗，請確認管理員權限。"); }
+  }
+
+  return (
+    <div>
+      <h2>評價整理（私人）</h2>
+      <p className="small muted">
+        手動匯入的評價內文依課程整理在這裡，<b>只有管理員看得到，前台不顯示</b>。
+        共 {notes.length} 筆、{groups.length} 門課。
+      </p>
+      {message && <p className="small">{message}</p>}
+      {loading && <p className="muted">讀取中…</p>}
+
+      <div className="card">
+        <b>手動新增筆記</b>
+        <label>搜尋課程</label>
+        <input value={addSearch} onChange={(e) => setAddSearch(e.target.value)}
+          placeholder="輸入課名或老師搜尋…" />
+        {searchCourses(addSearch).map((c) => (
+          <p key={c.id} className="small">
+            <button className="text-btn"
+              onClick={() => { setAddCourseId(c.id); setAddSearch(`${c.nameZh}・${c.teacher}`); }}>
+              選 {c.nameZh}・{c.teacher}・{c.dept}・最近開課 {c.semester ?? "—"}
+            </button>
+          </p>
+        ))}
+        <div className="grid2">
+          {(["sweet", "cool", "push"] as const).map((f) => (
+            <div key={f}>
+              <label>{{ sweet: "甜（選填）", cool: "涼（選填）", push: "推（選填）" }[f]}</label>
+              <input inputMode="decimal" value={addScores[f] ?? ""}
+                onChange={(e) => setAddScores({ ...addScores, [f]: parseScoreInput(e.target.value) })} />
+            </div>
+          ))}
+          <div>
+            <label>來源連結（選填）</label>
+            <input value={addSourceUrl} onChange={(e) => setAddSourceUrl(e.target.value)} placeholder="https://…" />
+          </div>
+        </div>
+        <label>評價內容</label>
+        <textarea rows={4} value={addText} onChange={(e) => setAddText(e.target.value)}
+          placeholder="寫下這門課的評價整理…" />
+        <p>
+          <button className="btn" disabled={!canEdit || !addCourseId || !addText.trim()} onClick={handleAdd}>
+            新增筆記
+          </button>
+        </p>
+      </div>
+
+      <input placeholder="搜尋課名或老師…" value={q} onChange={(e) => setQ(e.target.value)} />
+      {!loading && filteredGroups.length === 0 && (
+        <p className="muted">尚無私人筆記。用「手動匯入」貼文章，或在上方手動新增。</p>
+      )}
+      <div className="grid2" style={{ alignItems: "start", marginTop: 12 }}>
+        <div>
+          {filteredGroups.map((g) => (
+            <div key={g.key} className="card">
+              <button className="text-btn" style={{ fontWeight: 700, fontSize: 16 }}
+                onClick={() => setSelectedKey(g.key === selectedKey ? null : g.key)}>
+                {g.courseName}
+              </button>
+              <div className="small muted">
+                {g.teacher}・{g.notes.length} 筆評價
+                {!g.courseId && "・待對應課程"}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div>
+          {!selected && filteredGroups.length > 0 && (
+            <p className="muted">點左邊一門課，看這門課的全部評價。</p>
+          )}
+          {selected && (
+            <div>
+              <h3 style={{ marginTop: 0 }}>
+                {selected.courseName}・{selected.teacher}（{selected.notes.length} 筆）
+              </h3>
+              {selected.notes.map((n) => (
+                <div key={n.id} className="card">
+                  <div className="small muted">
+                    甜 {fmtScore(n.sweet)}・涼 {fmtScore(n.cool)}・推 {fmtScore(n.push)}
+                    {n.semester ? `・${n.semester}` : ""}・{fmtDate(n.createdAt)}
+                    ・來源：{n.sourceLabel}
+                    {n.sourceUrl && (
+                      <>・<a href={n.sourceUrl} target="_blank" rel="noreferrer" style={{ color: "#c2255c" }}>原文連結</a></>
+                    )}
+                  </div>
+                  {editingId === n.id ? (
+                    <div>
+                      <div className="grid2">
+                        {(["sweet", "cool", "push"] as const).map((f) => (
+                          <div key={f}>
+                            <label>{{ sweet: "甜", cool: "涼", push: "推" }[f]}</label>
+                            <input inputMode="decimal" value={editScores[f] ?? ""}
+                              onChange={(e) => setEditScores({ ...editScores, [f]: parseScoreInput(e.target.value) })} />
+                          </div>
+                        ))}
+                      </div>
+                      <textarea rows={6} value={editText} onChange={(e) => setEditText(e.target.value)} />
+                      <div className="row gap wrap">
+                        <button className="btn" disabled={!canEdit} onClick={() => handleSaveEdit(n)}>儲存</button>
+                        <button className="btn secondary" onClick={() => setEditingId(null)}>取消</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <p style={{ whiteSpace: "pre-wrap" }}>{n.text}</p>
+                      <div className="row gap wrap">
+                        <button className="btn secondary" disabled={!canEdit}
+                          onClick={() => {
+                            setEditingId(n.id); setEditText(n.text);
+                            setEditScores({ sweet: n.sweet, cool: n.cool, push: n.push });
+                          }}>
+                          編輯
+                        </button>
+                        <button className="btn secondary" disabled={!canEdit}
+                          onClick={async () => {
+                            if (confirm(`刪除「${n.courseName}」這筆私人筆記？`)) {
+                              await deletePrivateNote(n.id, notes); await reload();
+                            }
+                          }}>
+                          刪除
+                        </button>
+                      </div>
+                      <label>{n.courseId ? "改對應課程" : "補對應課程"}</label>
+                      <input value={reassignSearch}
+                        onChange={(e) => setReassignSearch(e.target.value)}
+                        placeholder="輸入課名或老師搜尋…" />
+                      {searchCourses(reassignSearch).map((c) => (
+                        <p key={c.id} className="small">
+                          <button className="text-btn" disabled={!canEdit}
+                            onClick={() => handleReassign(n, c)}>
+                            對應到 {c.nameZh}・{c.teacher}・{c.dept}・最近開課 {c.semester ?? "—"}
+                          </button>
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
