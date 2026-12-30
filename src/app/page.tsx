@@ -2,35 +2,37 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useAppData, toggleFav, toggleLike, reportReview } from "@/lib/store";
-import { aggregate, hotScore } from "@/lib/aggregate";
+import { aggregateByCourse, EMPTY_AGGREGATE, hotScore } from "@/lib/aggregate";
 import { CourseCard, ReviewCard, showToast } from "@/components/ui";
 
 export default function Home() {
   const data = useAppData();
   const [q, setQ] = useState("");
-  const byCourse = useMemo(() => {
-    const m = new Map<string, ReturnType<typeof aggregate>>();
-    for (const c of data.courses) m.set(c.id, aggregate(
-      data.reviews.filter((r) => r.courseId === c.id),
-      data.externalByCourse.get(c.id) ?? [],
-    ));
-    return m;
-  }, [data.courses, data.reviews, data.externalByCourse]);
+  // 一次遍歷建索引，只聚合有評價的課程；不再 9,515 門逐門 filter
+  const byCourse = useMemo(
+    () => aggregateByCourse(data.reviews, data.externalByCourse),
+    [data.reviews, data.externalByCourse],
+  );
+  const courseById = useMemo(() => new Map(data.courses.map((c) => [c.id, c])), [data.courses]);
 
-  const results = q.trim()
-    ? data.courses.filter((c) => (c.nameZh + c.teacher + c.dept).includes(q.trim())).slice(0, 20)
-    : [];
+  const results = useMemo(() => {
+    const kw = q.trim();
+    return kw ? data.courses.filter((c) => (c.nameZh + c.teacher + c.dept).includes(kw)).slice(0, 20) : [];
+  }, [data.courses, q]);
   // 免費版即時計算：熱門課程由站內評價 + 外部參考合併筆數/分數算（無快照）
-  const hot = [...data.courses]
-    .filter((c) => (byCourse.get(c.id)?.count ?? 0) > 0)
-    .sort((a, b) => hotScore(byCourse.get(b.id)!, data.favs.has(b.id) ? 1 : 0) - hotScore(byCourse.get(a.id)!, data.favs.has(a.id) ? 1 : 0)
-      || (byCourse.get(b.id)!.push ?? -1) - (byCourse.get(a.id)!.push ?? -1))
-    .slice(0, 12);
-  const hotAgg = (id: string) => byCourse.get(id)!;
-  const latest = data.reviews
+  const hot = useMemo(() => [...byCourse.entries()]
+    .filter(([, a]) => a.count > 0)
+    .flatMap(([id, a]) => {
+      const c = courseById.get(id);
+      return c ? [{ c, a }] : [];
+    })
+    .sort((x, y) => hotScore(y.a, data.favs.has(y.c.id) ? 1 : 0) - hotScore(x.a, data.favs.has(x.c.id) ? 1 : 0)
+      || (y.a.push ?? -1) - (x.a.push ?? -1))
+    .slice(0, 12), [byCourse, courseById, data.favs]);
+  const latest = useMemo(() => data.reviews
     .filter((r) => r.status === "published")
     .sort((a, b) => Number(Boolean(b.text)) - Number(Boolean(a.text)) || b.createdAt - a.createdAt)
-    .slice(0, 3);
+    .slice(0, 3), [data.reviews]);
 
   return (
     <div>
@@ -49,8 +51,8 @@ export default function Home() {
           {results.length === 0 && <p className="muted">找不到符合的課程。</p>}
           <div className="card-grid">
           {results.map((c) => (
-            <CourseCard key={c.id} course={c} a={byCourse.get(c.id)!} fav={data.favs.has(c.id)}
-              onFav={() => { toggleFav(c.id); data.refresh(); }} />
+            <CourseCard key={c.id} course={c} a={byCourse.get(c.id) ?? EMPTY_AGGREGATE} fav={data.favs.has(c.id)}
+              onFav={() => { toggleFav(c.id); data.refreshLocal(); }} />
           ))}
           </div>
         </>
@@ -60,9 +62,9 @@ export default function Home() {
       {data.externalError && <p className="demo-tag">{data.externalError}</p>}
       {!data.loading && hot.length === 0 && <p className="muted">還沒有評價，來當第一個評分的人。</p>}
       <div className="card-grid">
-      {hot.map((c) => (
-        <CourseCard key={c.id} course={c} a={hotAgg(c.id)} fav={data.favs.has(c.id)}
-          onFav={() => { toggleFav(c.id); data.refresh(); }} />
+      {hot.map(({ c, a }) => (
+        <CourseCard key={c.id} course={c} a={a} fav={data.favs.has(c.id)}
+          onFav={() => { toggleFav(c.id); data.refreshLocal(); }} />
       ))}
       </div>
       <h2>最新心得</h2>

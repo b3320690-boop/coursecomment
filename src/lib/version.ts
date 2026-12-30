@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.2.0";
+export const APP_VERSION = "1.2.1";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,16 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.2.1",
+    date: "2026-12-30",
+    title: "排行榜切換效能修正",
+    items: [
+      "修復排行榜頁卡頓：課程排行與老師排行改為載入後各算一次，切換分頁不再重新計算整個課程目錄。",
+      "首頁與進階搜尋的平均分計算同步加速，頁面之間切換也會重用已載入的目錄與評價，不再重抓。",
+      "計算方式與結果不變：合併平均、排行榜至少 3 筆門檻與筆數標示維持原樣。",
+    ],
+  },
   {
     version: "1.2.0",
     date: "2026-12-30",

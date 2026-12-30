@@ -2,7 +2,7 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useAppData, toggleFav } from "@/lib/store";
-import { aggregate, hotScore } from "@/lib/aggregate";
+import { aggregateByCourse, EMPTY_AGGREGATE, hotScore } from "@/lib/aggregate";
 import { CourseCard } from "@/components/ui";
 import type { ScoreKey } from "@/lib/types";
 import { SCORE_META } from "@/lib/types";
@@ -26,16 +26,13 @@ function AdvancedSearch() {
 
   const depts = useMemo(() => [...new Set(data.courses.map((c) => c.dept))].sort(), [data.courses]);
   const semesters = useMemo(() => [...new Set(data.courses.flatMap((c) => c.semesters ?? (c.semester ? [c.semester] : [])))].sort().reverse(), [data.courses]);
-  const byCourse = useMemo(() => {
-    const m = new Map<string, ReturnType<typeof aggregate>>();
-    for (const c of data.courses) m.set(c.id, aggregate(
-      data.reviews.filter((r) => r.courseId === c.id),
-      data.externalByCourse.get(c.id) ?? [],
-    ));
-    return m;
-  }, [data.courses, data.reviews, data.externalByCourse]);
+  // 一次遍歷建索引，只聚合有評價的課程；不再 9,515 門逐門 filter
+  const byCourse = useMemo(
+    () => aggregateByCourse(data.reviews, data.externalByCourse),
+    [data.reviews, data.externalByCourse],
+  );
 
-  const list = data.courses
+  const list = useMemo(() => data.courses
     .filter((c) => !q.trim() || (c.nameZh + (c.nameEn ?? "") + c.teacher + c.dept).includes(q.trim()))
     .filter((c) => !dept || c.dept === dept)
     .filter((c) => compulsory === "" || c.compulsory === (compulsory === "true"))
@@ -46,12 +43,13 @@ function AdvancedSearch() {
       return v != null && v >= Number(min[k]);
     }))
     .sort((a, b) => {
-      const A = byCourse.get(a.id)!, B = byCourse.get(b.id)!;
+      const A = byCourse.get(a.id) ?? EMPTY_AGGREGATE, B = byCourse.get(b.id) ?? EMPTY_AGGREGATE;
       if (sort === "count") return B.count - A.count;
       if (sort === "latest") return B.latestAt - A.latestAt;
       if (sort === "hot") return hotScore(B, 0) - hotScore(A, 0);
       return (B[sort] ?? -1) - (A[sort] ?? -1) || B.count - A.count;
-    });
+    }),
+  [data.courses, byCourse, q, dept, compulsory, semester, min, sort]);
 
   return (
     <div>
@@ -94,8 +92,8 @@ function AdvancedSearch() {
       <p className="muted small">共 {list.length} 門課</p>
       <div className="card-grid">
       {list.slice(0, shown).map((c) => (
-        <CourseCard key={c.id} course={c} a={byCourse.get(c.id)!} fav={data.favs.has(c.id)}
-          onFav={() => { toggleFav(c.id); data.refresh(); }} />
+        <CourseCard key={c.id} course={c} a={byCourse.get(c.id) ?? EMPTY_AGGREGATE} fav={data.favs.has(c.id)}
+          onFav={() => { toggleFav(c.id); data.refreshLocal(); }} />
       ))}
       </div>
       {shown < list.length && <button className="btn secondary" onClick={() => setShown(shown + PAGE)}>載入更多</button>}

@@ -14,7 +14,7 @@ export default function Favorites() {
       <div className="card-grid">
       {list.map((c) => (
         <CourseCard key={c.id} course={c} a={aggregate(data.reviews.filter((r) => r.courseId === c.id), data.externalByCourse.get(c.id) ?? [])}
-          fav onFav={() => { toggleFav(c.id); data.refresh(); }} />
+          fav onFav={() => { toggleFav(c.id); data.refreshLocal(); }} />
       ))}
       </div>
     </div>

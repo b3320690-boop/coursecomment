@@ -34,7 +34,7 @@ export default function TeacherPage() {
       {courses.map((c) => (
         <CourseCard key={c.id} course={c}
           a={aggregate(data.reviews.filter((r) => r.courseId === c.id), data.externalByCourse.get(c.id) ?? [])}
-          fav={data.favs.has(c.id)} onFav={() => { toggleFav(c.id); data.refresh(); }} />
+          fav={data.favs.has(c.id)} onFav={() => { toggleFav(c.id); data.refreshLocal(); }} />
       ))}
       </div>
       <p><Link href="/rankings">看老師排行榜 →</Link></p>

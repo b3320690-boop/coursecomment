@@ -38,82 +38,145 @@ export interface AppData {
   externalError: string | null;
   resolveCourseId: (id: string | null | undefined) => string | null;
   refresh: () => void;
+  /** 只重讀裝置本機狀態（收藏等），不重抓遠端資料 */
+  refreshLocal: () => void;
+}
+
+interface RemoteData {
+  courses: Course[];
+  reviews: Review[];
+  catalogSource: "api" | "sample";
+  aliases: CourseAliases;
+  externalScores: ExternalScore[];
+  externalByCourse: Map<string, ExternalScore[]>;
+  externalError: string | null;
+}
+
+/** 模組層快取：目錄/評價/外部參考在同一次瀏覽只抓一次，
+ * 頁面間切換（首頁→排行榜→搜尋）直接用快取，不重抓、不重算。
+ * refresh()（發文/按讚/檢舉/刪除後）會清快取重抓。 */
+const EMPTY_EXTERNAL_BY_COURSE = new Map<string, ExternalScore[]>();
+let remoteCache: RemoteData | null = null;
+let remoteInflight: Promise<RemoteData> | null = null;
+
+async function loadRemoteData(): Promise<RemoteData> {
+  if (remoteCache) return remoteCache;
+  if (remoteInflight) return remoteInflight;
+  remoteInflight = (async (): Promise<RemoteData> => {
+    let courses: Course[] = SAMPLE_COURSES;
+    let catalogSource: "api" | "sample" = "sample";
+    let aliases: CourseAliases = {};
+    // 課程目錄：靜態 JSON（CDN 快取），不耗 Firestore 讀取
+    try {
+      // no-cache：每次向伺服器確認版本（ETag 未變回 304），部署新目錄後重新整理就拿到新的
+      const res = await fetch("/data/catalog.json", { cache: "no-cache" });
+      if (res.ok) {
+        const data = (await res.json()) as { courses?: Course[]; aliases?: CourseAliases };
+        setCourseAliases(data.aliases);
+        aliases = data.aliases ?? {};
+        if (data.courses?.length) { courses = data.courses; catalogSource = "api"; }
+      }
+    } catch { /* 使用範例目錄 */ }
+    // 免費版：首頁/排行榜/平均分一律由前端用 reviews 即時計算，
+    // 不依賴 Cloud Function 重建的快照（Spark 無 Functions）。
+    let reviews: Review[];
+    if (firebaseEnabled) {
+      const { collection, getDocs, query, where, orderBy, limit } = await import("firebase/firestore");
+      const db = getDb()!;
+      // 公開讀取只查 published（rules 也只開放 published 給一般使用者）；
+      // 管理後台另外用 loadAllReviewsForAdmin 讀全部狀態。
+      const snap = await getDocs(query(
+        collection(db, "reviews"),
+        where("status", "==", "published"),
+        orderBy("createdAt", "desc"),
+        limit(500),
+      ));
+      reviews = snap.docs.map((d) => { const r = { ...(d.data() as Review), id: d.id }; return { ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId }; });
+    } else {
+      reviews = read<Review[]>(LS.reviews, SAMPLE_REVIEWS).map((r) => ({ ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId }));
+    }
+    // 外部參考分數：與站內評價合併計算平均與排行榜；讀取失敗不擋主畫面
+    let externalScores: ExternalScore[] = [];
+    const externalByCourse = new Map<string, ExternalScore[]>();
+    let externalError: string | null = null;
+    try {
+      externalScores = await loadActiveExternalScores();
+      for (const s of externalScores) {
+        if (!s.courseId) continue;
+        const arr = externalByCourse.get(s.courseId);
+        if (arr) arr.push(s); else externalByCourse.set(s.courseId, [s]);
+      }
+    } catch (e) {
+      // 不靜默空白：console 留紀錄，首頁顯示可見提示
+      console.error("外部參考分數載入失敗", e);
+      externalError = "外部參考分數暫時載入失敗，請重新整理再試。";
+    }
+    remoteCache = { courses, reviews, catalogSource, aliases, externalScores, externalByCourse, externalError };
+    return remoteCache;
+  })();
+  try {
+    return await remoteInflight;
+  } finally {
+    remoteInflight = null;
+  }
 }
 
 export function useAppData(): AppData {
-  const [courses, setCourses] = useState<Course[]>(SAMPLE_COURSES);
-  const [reviews, setReviews] = useState<Review[]>([]);
+  const [remote, setRemote] = useState<RemoteData | null>(remoteCache);
   const [likes, setLikes] = useState<Set<string>>(new Set());
   const [favs, setFavs] = useState<Set<string>>(new Set());
   const [reports, setReports] = useState<Set<string>>(new Set());
   const [device, setDevice] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [catalogSource, setCatalogSource] = useState<"api" | "sample">("sample");
-  const [aliases, setAliases] = useState<CourseAliases>({});
-  const [externalScores, setExternalScores] = useState<ExternalScore[]>([]);
-  const [externalByCourse, setExternalByCourse] = useState<Map<string, ExternalScore[]>>(new Map());
-  const [externalError, setExternalError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(!remoteCache);
   const [tick, setTick] = useState(0);
 
-  useEffect(() => {
-    (async () => {
-      setDevice(deviceId());
-      setLikes(new Set(read<string[]>(LS.likes, [])));
-      setReports(new Set(read<string[]>(LS.reports, [])));
-      // 課程目錄：靜態 JSON（CDN 快取），不耗 Firestore 讀取
-      try {
-        // no-cache：每次向伺服器確認版本（ETag 未變回 304），部署新目錄後重新整理就拿到新的
-        const res = await fetch("/data/catalog.json", { cache: "no-cache" });
-        if (res.ok) {
-          const data = (await res.json()) as { courses?: Course[]; aliases?: CourseAliases };
-          setCourseAliases(data.aliases);
-          setAliases(data.aliases ?? {});
-          if (data.courses?.length) { setCourses(data.courses); setCatalogSource("api"); }
-        }
-      } catch { /* 使用範例目錄 */ }
-      // 收藏若存的是合併前的舊 courseId，解析成合併後 id 並寫回裝置
-      const rawFavs = read<string[]>(LS.favs, []);
-      const resolvedFavs = [...new Set(rawFavs.map((id) => resolveCourseId(id) ?? id))];
-      if (resolvedFavs.join() !== rawFavs.join()) write(LS.favs, resolvedFavs);
-      setFavs(new Set(resolvedFavs));
-      // 免費版：首頁/排行榜/平均分一律由前端用 reviews 即時計算，
-      // 不依賴 Cloud Function 重建的快照（Spark 無 Functions）。
-      if (firebaseEnabled) {
-        const { collection, getDocs, query, where, orderBy, limit } = await import("firebase/firestore");
-        const db = getDb()!;
-        // 公開讀取只查 published（rules 也只開放 published 給一般使用者）；
-        // 管理後台另外用 loadAllReviewsForAdmin 讀全部狀態。
-        const snap = await getDocs(query(
-          collection(db, "reviews"),
-          where("status", "==", "published"),
-          orderBy("createdAt", "desc"),
-          limit(500),
-        ));
-        setReviews(snap.docs.map((d) => { const r = { ...(d.data() as Review), id: d.id }; return { ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId }; }));
-      } else {
-        setReviews(read<Review[]>(LS.reviews, SAMPLE_REVIEWS).map((r) => ({ ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId })));
-      }
-      // 外部參考分數：與站內評價合併計算平均與排行榜；讀取失敗不擋主畫面
-      try {
-        const ext = await loadActiveExternalScores();
-        const grouped = new Map<string, ExternalScore[]>();
-        for (const s of ext) {
-          if (!s.courseId) continue;
-          grouped.set(s.courseId, [...(grouped.get(s.courseId) ?? []), s]);
-        }
-        setExternalScores(ext);
-        setExternalByCourse(grouped);
-        setExternalError(null);
-      } catch (e) {
-        // 不靜默空白：console 留紀錄，首頁顯示可見提示
-        console.error("外部參考分數載入失敗", e);
-        setExternalError("外部參考分數暫時載入失敗，請重新整理再試。");
-      }
-      setLoading(false);
-    })();
-  }, [tick]);
+  const readLocal = useCallback(() => {
+    setDevice(deviceId());
+    setLikes(new Set(read<string[]>(LS.likes, [])));
+    setReports(new Set(read<string[]>(LS.reports, [])));
+    // 收藏若存的是合併前的舊 courseId，解析成合併後 id 並寫回裝置
+    const rawFavs = read<string[]>(LS.favs, []);
+    const resolvedFavs = [...new Set(rawFavs.map((id) => resolveCourseId(id) ?? id))];
+    if (resolvedFavs.join() !== rawFavs.join()) write(LS.favs, resolvedFavs);
+    setFavs(new Set(resolvedFavs));
+  }, []);
 
-  return { courses, reviews, likes, favs, reports, device, loading, catalogSource, aliases, externalScores, externalByCourse, externalError, resolveCourseId, refresh: useCallback(() => setTick((t) => t + 1), []) };
+  useEffect(() => {
+    let cancelled = false;
+    readLocal();
+    if (remoteCache) { setRemote(remoteCache); setLoading(false); return; }
+    setLoading(true);
+    loadRemoteData().then((data) => {
+      if (cancelled) return;
+      setRemote(data);
+      readLocal(); // alias 載入後再解析一次收藏舊 id
+      setLoading(false);
+    }).catch((e) => {
+      console.error("資料載入失敗", e);
+      if (!cancelled) setLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [tick, readLocal]);
+
+  const refresh = useCallback(() => {
+    remoteCache = null;
+    remoteInflight = null;
+    setTick((t) => t + 1);
+  }, []);
+  /** 只重讀裝置本機狀態（收藏/按讚標記），不重抓目錄與評價。 */
+  const refreshLocal = useCallback(() => { readLocal(); }, [readLocal]);
+
+  return {
+    courses: remote?.courses ?? SAMPLE_COURSES,
+    reviews: remote?.reviews ?? [],
+    likes, favs, reports, device, loading,
+    catalogSource: remote?.catalogSource ?? "sample",
+    aliases: remote?.aliases ?? {},
+    externalScores: remote?.externalScores ?? [],
+    externalByCourse: remote?.externalByCourse ?? EMPTY_EXTERNAL_BY_COURSE,
+    externalError: remote?.externalError ?? null,
+    resolveCourseId, refresh, refreshLocal,
+  };
 }
 
 function saveLocalReviews(reviews: Review[]) { write(LS.reviews, reviews); }

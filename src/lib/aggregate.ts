@@ -1,4 +1,4 @@
-import type { Aggregate, ExternalScore, Review } from "./types";
+import type { Aggregate, Course, ExternalScore, Review } from "./types";
 
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 
@@ -27,6 +27,66 @@ export function aggregate(reviews: Review[], external: ExternalScore[] = []): Ag
       ext.reduce((a, s) => Math.max(a, s.createdAt), 0),
     ),
   };
+}
+
+/** 無任何評價的課程共用空聚合，避免為 9,515 門課逐門建立物件。 */
+export const EMPTY_AGGREGATE: Aggregate = {
+  count: 0, siteCount: 0, externalCount: 0,
+  push: null, sweet: null, easy: null, content: null, likes: 0, latestAt: 0,
+};
+
+/**
+ * 依課程聚合（一次遍歷評價 + 外部參考）。
+ * 只回傳有評價/外部參考的課程；其餘課程用 EMPTY_AGGREGATE。
+ * 舊寫法是每門課 filter 全部評價（9,515 × 評價數），排行榜/首頁/搜尋都卡。
+ */
+export function aggregateByCourse(
+  reviews: Review[],
+  externalByCourse: Map<string, ExternalScore[]>,
+): Map<string, Aggregate> {
+  const reviewsByCourse = new Map<string, Review[]>();
+  for (const r of reviews) {
+    const arr = reviewsByCourse.get(r.courseId);
+    if (arr) arr.push(r); else reviewsByCourse.set(r.courseId, [r]);
+  }
+  const out = new Map<string, Aggregate>();
+  for (const [id, rs] of reviewsByCourse) out.set(id, aggregate(rs, externalByCourse.get(id) ?? []));
+  for (const [id, es] of externalByCourse) if (!out.has(id)) out.set(id, aggregate([], es));
+  return out;
+}
+
+/**
+ * 依老師聚合（一次遍歷）：站內評價以評價上的 teacher 歸戶，
+ * 外部參考以其課程的老師歸戶（與舊排行榜算法一致）。
+ * 只回傳目錄中有課程的老師；舊寫法是每位老師掃全目錄（2,092 × 9,515）。
+ */
+export function aggregateByTeacher(
+  courses: Course[],
+  reviews: Review[],
+  externalScores: ExternalScore[],
+): Map<string, Aggregate> {
+  const teacherByCourse = new Map<string, string>();
+  for (const c of courses) teacherByCourse.set(c.id, c.teacher);
+  const reviewsByTeacher = new Map<string, Review[]>();
+  for (const r of reviews) {
+    const arr = reviewsByTeacher.get(r.teacher);
+    if (arr) arr.push(r); else reviewsByTeacher.set(r.teacher, [r]);
+  }
+  const externalByTeacher = new Map<string, ExternalScore[]>();
+  for (const s of externalScores) {
+    if (s.courseId == null) continue;
+    const t = teacherByCourse.get(s.courseId);
+    if (t == null) continue;
+    const arr = externalByTeacher.get(t);
+    if (arr) arr.push(s); else externalByTeacher.set(t, [s]);
+  }
+  const catalogTeachers = new Set(teacherByCourse.values());
+  const out = new Map<string, Aggregate>();
+  for (const [t, rs] of reviewsByTeacher) {
+    if (catalogTeachers.has(t)) out.set(t, aggregate(rs, externalByTeacher.get(t) ?? []));
+  }
+  for (const [t, es] of externalByTeacher) if (!out.has(t)) out.set(t, aggregate([], es));
+  return out;
 }
 
 export const fmt = (v: number | null | undefined) => (v == null ? "—" : v.toFixed(1));

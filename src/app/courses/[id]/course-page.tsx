@@ -52,7 +52,7 @@ export default function CoursePage() {
         <div className="push-score">
           <div className="push-num">{fmt(a.push)}</div>
           <div className="muted small">推</div>
-          <button className="icon-btn" onClick={() => { toggleFav(course.id); data.refresh(); showToast(data.favs.has(course.id) ? "已取消收藏" : "★ 已加入收藏"); }} aria-label="收藏">
+          <button className="icon-btn" onClick={() => { toggleFav(course.id); data.refreshLocal(); showToast(data.favs.has(course.id) ? "已取消收藏" : "★ 已加入收藏"); }} aria-label="收藏">
             {data.favs.has(course.id) ? "★" : "☆"}
           </button>
         </div>
