@@ -227,9 +227,9 @@ function clusterHits(hits: ScoreHit[]): ScoreHit[][] {
 const NOISE_RE =
   /^(心得|分享|修課心得|選課心得|課程心得|上課方式|評分方式|給分|出席|作業|報告|考試|點名|適合|標籤|總結|結論|補充|注意|推薦給|課程內容|內容|方式|修課成績|成績|學期|年級|ps|p\.s)/i;
 
-/** 分類標題行，如「一、博雅」「二、跨院」「三、其他」「通識」「跨院選修」。 */
+/** 分類標題行，如「一、博雅」「ㄧ、跨院」（注音ㄧ誤打）「二、跨院」「通識」「跨院選修」。 */
 const CATEGORY_RE =
-  /^([一二三四五六七八九十]+、|第[一二三四五六七八九十\d]+[類部分])|^（?(博雅|通識|跨院|跨院選修|系必修|系選修|必修|選修|體育|其他|研究所|大學部)）?[:：]?$/;
+  /^([一二三四五六七八九十ㄧ]+、|第[一二三四五六七八九十\d]+[類部分])|^（?(博雅|通識|跨院|跨院選修|系必修|系選修|必修|選修|體育|其他|研究所|大學部)）?[:：]?$/;
 
 /** 是否像課名標題行（短、無句讀），心得句子不算。 */
 function looksLikeHeader(line: string): boolean {
@@ -320,11 +320,44 @@ function guessCourseTeacher(segment: string): CourseGuess {
     const starts = [labeledCourse?.index, labeledTeacher?.index].filter(
       (v): v is number => v != null
     );
+    let courseName = cleanHeaderLine(labeledCourse?.[1] ?? "");
+    let headerStart = starts.length ? Math.min(...starts) : segment.length;
+    let headerHint = [labeledCourse?.[0], labeledTeacher?.[0]].filter(Boolean).join(" ");
+    // 只有「老師：」標籤、課名寫在前一行：
+    // 「1.漁業外交概論\n老師：高世明」「五、服學-弱勢偏鄉服務夏令營（暑期）\n老師：葉博弘」
+    // （分類標題本身就是課名）或單純課名一行。往回找最近的非空行，
+    // 跳過成績/分數標籤行；分類標題（「二、博雅」）與分隔線不當課名，
+    // 但中文數字編號後接長課名且直接跟著老師標籤時，編號後就是課名。
+    if (!courseName && labeledTeacher?.index != null) {
+      const before = segment.slice(0, labeledTeacher.index);
+      const rawLines = before.split("\n");
+      let offset = 0;
+      const lineStarts = rawLines.map((l) => { const s = offset; offset += l.length + 1; return s; });
+      let checked = 0;
+      for (let i = rawLines.length - 1; i >= 0 && checked < 3; i--) {
+        const line = rawLines[i].trim();
+        if (!line) continue;
+        if (/^(修課成績|最後成績|期末成績|學期成績|成績|甜度|涼度|內容|推薦程度|推薦|推)\s*[:：]/.test(line)) continue;
+        checked++;
+        const numbered = line.match(/^\d+\s*[.、)）]\s*(.+)$/);
+        const cnNumbered = line.match(/^[一二三四五六七八九十ㄧ]+\s*、\s*(.+)$/);
+        const namePart = (numbered?.[1] ?? cnNumbered?.[1] ?? line).trim();
+        // 「二、博雅」這類短分類名不當課名；編號課程行與長課名可以
+        const isCategoryOnly = !!cnNumbered && namePart.length <= 3 && !/[（(\-]/.test(namePart);
+        if (isCategoryOnly || /^[-—_=~*]+$/.test(line)) break;
+        if (numbered || cnNumbered || looksLikeHeader(cleanHeaderLine(line))) {
+          courseName = cleanHeaderLine(namePart);
+          headerStart = lineStarts[i];
+          headerHint = `${line} ${headerHint}`;
+        }
+        break;
+      }
+    }
     return {
-      courseName: cleanHeaderLine(labeledCourse?.[1] ?? ""),
+      courseName,
       teacher: cleanHeaderLine(labeledTeacher?.[1] ?? "").replace(/(老師|教授)$/, "").trim(),
-      headerHint: [labeledCourse?.[0], labeledTeacher?.[0]].filter(Boolean).join(" "),
-      headerStart: starts.length ? Math.min(...starts) : segment.length,
+      headerHint,
+      headerStart,
     };
   }
 
@@ -405,8 +438,11 @@ function guessCourseTeacher(segment: string): CourseGuess {
 /** 清理評價內文：去掉頭尾的分隔線/分類標題/成績行，壓縮多餘空行。 */
 function cleanBodyText(rawBody: string): string {
   let lines = rawBody.split("\n").map((l) => l.trim());
-  // 章節標題/分類標題之後是下一章前言，不屬於這門課的評價
-  const cut = lines.findIndex((l) => CHAPTER_RE.test(l) || CATEGORY_RE.test(l));
+  // 章節標題/分類標題之後是下一章前言，不屬於這門課的評價；
+  // 長分隔線之後是文末結語（如「——————————————\n沒想到打這個要花這麼久」），一併切掉
+  const cut = lines.findIndex(
+    (l) => CHAPTER_RE.test(l) || CATEGORY_RE.test(l) || /^[-—_=~*]{6,}$/.test(l)
+  );
   if (cut >= 0) lines = lines.slice(0, cut);
   lines = lines.filter((l) =>
     !/^(修課成績|最後成績|期末成績|學期成績|成績)\s*(是|為)?\s*[:：]?\s*(A\+|A-|A|B\+|B-|B|C\+|C-|C|D|E|F|不通過|未通過|通過|\d{1,3}(\.\d+)?\s*分?)$/.test(l));
@@ -526,8 +562,15 @@ export function parseManualImport(raw: string): ImportCandidate[] {
   return candidates;
 }
 
+/** 常見異體字正規化（文章與目錄寫法不同時仍能配對，如吳奕昕/吳亦昕、夏皓清/夏晧清）。 */
+const VARIANT_CHARS: Record<string, string> = {
+  奕: "亦", 晧: "皓", 峯: "峰", 臺: "台", 渰: "湄", 崑: "昆", 堃: "坤",
+};
+
 function normKey(s: string): string {
-  return s.toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
+  return s.toLowerCase()
+    .replace(/[奕晧峯臺渰崑堃]/g, (c) => VARIANT_CHARS[c] ?? c)
+    .replace(/[\s\p{P}\p{S}]/gu, "");
 }
 
 /** 已正規化字串的相似度（與舊版 similarity 完全相同算法，只是正規化與字集預先算好）。 */
