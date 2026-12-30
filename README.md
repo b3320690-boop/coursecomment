@@ -70,3 +70,7 @@ firebase deploy --only hosting,firestore:rules,firestore:indexes
 ## 資料來源聲明
 課程資料為非官方 API 整理的公開靜態 JSON，非國立中山大學官方資料；
 實際開課、時間、教室與選課規定以學校選課系統為準。
+
+## 版本編號
+版本與更新說明單一來源在 `src/lib/version.ts`（`APP_VERSION` + `CHANGELOG`）。
+每次改版更新該檔即可，頁尾、「我的」頁與 `/changelog` 頁自動顯示。

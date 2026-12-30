@@ -49,7 +49,8 @@ export function useAppData(): AppData {
       setReports(new Set(read<string[]>(LS.reports, [])));
       // 課程目錄：靜態 JSON（CDN 快取），不耗 Firestore 讀取
       try {
-        const res = await fetch("/data/catalog.json", { cache: "force-cache" });
+        // no-cache：每次向伺服器確認版本（ETag 未變回 304），部署新目錄後重新整理就拿到新的
+        const res = await fetch("/data/catalog.json", { cache: "no-cache" });
         if (res.ok) {
           const data = (await res.json()) as { courses?: Course[] };
           if (data.courses?.length) { setCourses(data.courses); setCatalogSource("api"); }

@@ -4,6 +4,7 @@ import { useAppData, deleteReview, toggleLike, reportReview } from "@/lib/store"
 import { useAuthState, signOutUser } from "@/lib/auth";
 import { isMine } from "@/lib/account";
 import { ReviewCard, showToast } from "@/components/ui";
+import { APP_VERSION } from "@/lib/version";
 
 export default function MyPage() {
   const data = useAppData();
@@ -14,7 +15,7 @@ export default function MyPage() {
     <div>
       <h1>我的</h1>
       <p className="muted small">不用登入，文章以這台裝置認定（一裝置一門課一則）。</p>
-      <p><Link href="/favorites">我的收藏 →</Link>・<Link href="/rules">使用規則</Link></p>
+      <p><Link href="/favorites">我的收藏 →</Link>・<Link href="/rules">使用規則</Link>・<Link href="/changelog">更新說明（v{APP_VERSION}）</Link></p>
       <h2>我的文章</h2>
       {mine.length === 0 && <p className="muted">還沒有發表評價。</p>}
       <div className="review-grid">
