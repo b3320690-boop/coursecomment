@@ -4,6 +4,17 @@ import type { Course, PrivateNote } from "@/lib/types";
 import {
   loadPrivateNotes, addPrivateNote, updatePrivateNote, deletePrivateNote,
 } from "@/lib/privateNotes";
+import { buildCourseIndex, searchCourses } from "@/lib/manualImport";
+
+/** 輸入停頓約 180ms 後才更新，避免每打一字就掃全目錄搜尋。 */
+function useDebounced<T>(value: T, ms = 180): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return debounced;
+}
 
 const fmtScore = (v: number | null) => (v == null ? "—" : v.toFixed(1));
 const fmtDate = (t: number) =>
@@ -74,17 +85,25 @@ export default function PrivateNotes({
       b.notes.length - a.notes.length || a.courseName.localeCompare(b.courseName, "zh-TW"));
   }, [notes]);
 
-  const filteredGroups = groups.filter((g) =>
-    !q.trim() || (g.courseName + g.teacher).includes(q.trim()));
+  const filteredGroups = useMemo(() => groups.filter((g) =>
+    !q.trim() || (g.courseName + g.teacher).includes(q.trim())), [groups, q]);
   const selected = groups.find((g) => g.key === selectedKey) ?? null;
 
-  const searchCourses = (term: string) =>
-    term.trim()
-      ? courses.filter((c) => (c.nameZh + c.teacher + c.dept).includes(term.trim())).slice(0, 8)
-      : [];
+  // 目錄索引只建一次；搜尋輸入 debounce 後才查，結果上限 8 筆
+  const courseIndex = useMemo(() => buildCourseIndex(courses), [courses]);
+  const debouncedAddSearch = useDebounced(addSearch);
+  const debouncedReassignSearch = useDebounced(reassignSearch);
+  const addResults = useMemo(
+    () => searchCourses(courseIndex, debouncedAddSearch, 8),
+    [courseIndex, debouncedAddSearch]
+  );
+  const reassignResults = useMemo(
+    () => searchCourses(courseIndex, debouncedReassignSearch, 8),
+    [courseIndex, debouncedReassignSearch]
+  );
 
   async function handleAdd() {
-    const course = courses.find((c) => c.id === addCourseId);
+    const course = addCourseId ? courseIndex.byId.get(addCourseId) : undefined;
     if (!course || !addText.trim()) { setMessage("請先選課程並填寫評價內容。"); return; }
     try {
       await addPrivateNote({
@@ -136,7 +155,7 @@ export default function PrivateNotes({
         <label>搜尋課程</label>
         <input value={addSearch} onChange={(e) => setAddSearch(e.target.value)}
           placeholder="輸入課名或老師搜尋…" />
-        {searchCourses(addSearch).map((c) => (
+        {addResults.map((c) => (
           <p key={c.id} className="small">
             <button className="text-btn"
               onClick={() => { setAddCourseId(c.id); setAddSearch(`${c.nameZh}・${c.teacher}`); }}>
@@ -246,7 +265,7 @@ export default function PrivateNotes({
                       <input value={reassignSearch}
                         onChange={(e) => setReassignSearch(e.target.value)}
                         placeholder="輸入課名或老師搜尋…" />
-                      {searchCourses(reassignSearch).map((c) => (
+                      {reassignResults.map((c) => (
                         <p key={c.id} className="small">
                           <button className="text-btn" disabled={!canEdit}
                             onClick={() => handleReassign(n, c)}>

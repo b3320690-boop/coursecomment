@@ -1,9 +1,10 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { Course, ExternalScore } from "@/lib/types";
 import {
   parseManualImport, matchCourses, autoMatch, externalScoreKey,
-  type ImportCandidate,
+  buildCourseIndex, searchCourses,
+  type CourseIndex, type ImportCandidate,
 } from "@/lib/manualImport";
 import {
   loadExternalScores, saveExternalScores, setExternalScoreStatus, deleteExternalScore,
@@ -13,7 +14,6 @@ import type { PrivateNote } from "@/lib/types";
 
 interface Draft extends ImportCandidate {
   courseId: string | null;
-  search: string;
 }
 
 const fmtScore = (v: number | null) => (v == null ? "—" : v.toFixed(1));
@@ -21,6 +21,161 @@ const parseScoreInput = (v: string): number | null => {
   const n = parseFloat(v);
   return Number.isFinite(n) && n >= 1 && n <= 5 ? Math.round(n * 10) / 10 : null;
 };
+
+/** 輸入停頓約 180ms 後才更新，避免每打一字就掃全目錄搜尋。 */
+function useDebounced<T>(value: T, ms = 180): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return debounced;
+}
+
+/**
+ * 單筆候選卡片（memo）：只有這筆被編輯時才重 render；
+ * 對應課程計算只在課名/老師/學期改變時重跑，打評價內文或分數不會觸發。
+ * （舊版所有卡片在父元件 render 迴圈裡逐筆對 10,149 門目錄算相似度，
+ *   每打一字整頁重算約 2.3 秒，是填寫對應課程卡頓主因。）
+ */
+const DraftCard = memo(function DraftCard({
+  draft: d, index, duplicate, courseIndex, onUpdate, onRemove,
+}: {
+  draft: Draft;
+  index: number;
+  duplicate: boolean;
+  courseIndex: CourseIndex;
+  onUpdate: (i: number, patch: Partial<Draft>) => void;
+  onRemove: (i: number) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounced(search);
+  const matches = useMemo(
+    () => matchCourses(
+      { courseName: d.courseName, teacher: d.teacher, semester: d.semester }, courseIndex),
+    [d.courseName, d.teacher, d.semester, courseIndex]
+  );
+  const searchResults = useMemo(
+    () => searchCourses(courseIndex, debouncedSearch, 8),
+    [courseIndex, debouncedSearch]
+  );
+  const selected = d.courseId ? courseIndex.byId.get(d.courseId) : undefined;
+  return (
+    <div className="card">
+      <div className="row between wrap gap">
+        <b>候選 {index + 1}</b>
+        <span className="small muted">信心 {Math.round(d.confidence * 100)}%{d.headerHint ? `・${d.headerHint}` : ""}</span>
+      </div>
+      {d.warnings.map((w) => <p key={w} className="small" style={{ color: "#e67700" }}>⚠ {w}</p>)}
+      {duplicate && <p className="small" style={{ color: "#c2255c" }}>⚠ 與既有匯入重複（同一來源連結＋課程），儲存時會跳過。</p>}
+      <div className="grid2">
+        <div>
+          <label>課名</label>
+          <input value={d.courseName} onChange={(e) => onUpdate(index, { courseName: e.target.value })} />
+        </div>
+        <div>
+          <label>老師</label>
+          <input value={d.teacher} onChange={(e) => onUpdate(index, { teacher: e.target.value })} />
+        </div>
+      </div>
+      <div className="grid2">
+        {(["sweet", "cool", "content", "push"] as const).map((f) => (
+          <div key={f}>
+            <label>{{ sweet: "甜", cool: "涼", content: "料（內容，只存私人整理）", push: "推" }[f]}</label>
+            <input inputMode="decimal" value={d[f] ?? ""}
+              onChange={(e) => onUpdate(index, { [f]: parseScoreInput(e.target.value) })} />
+          </div>
+        ))}
+        <div>
+          <label>修課學期（如 1112）</label>
+          <input value={d.semester ?? ""} placeholder="文章沒寫可留空"
+            onChange={(e) => onUpdate(index, { semester: e.target.value.trim() || undefined })} />
+        </div>
+      </div>
+      <label>評價內文（只存後台私人整理，前台不顯示，可編輯）</label>
+      <textarea rows={4} value={d.text}
+        onChange={(e) => onUpdate(index, { text: e.target.value })}
+        placeholder="這門課的評價內容；留空就不存私人筆記" />
+      <label>對應課程</label>
+      <select value={d.courseId ?? ""} onChange={(e) => onUpdate(index, { courseId: e.target.value || null })}>
+        <option value="">待對應（不顯示在課程頁）</option>
+        {matches.map((m) => (
+          <option key={m.course.id} value={m.course.id}>
+            {m.course.nameZh}・{m.course.teacher}・{m.course.dept}・開課 {m.course.semesters?.join("/") ?? m.course.semester ?? "—"}（{m.reason}）
+          </option>
+        ))}
+        {selected && !matches.some((m) => m.course.id === selected.id) && (
+          <option value={selected.id}>{selected.nameZh}・{selected.teacher}・{selected.dept}（手動選擇）</option>
+        )}
+      </select>
+      <label>手動搜尋選課</label>
+      <input value={search} onChange={(e) => setSearch(e.target.value)}
+        placeholder="輸入課名或老師搜尋…" />
+      {searchResults.map((c) => (
+        <p key={c.id} className="small">
+          <button className="text-btn" onClick={() => { onUpdate(index, { courseId: c.id }); setSearch(""); }}>
+            選 {c.nameZh}・{c.teacher}・{c.dept}・最近開課 {c.semester ?? "—"}
+          </button>
+        </p>
+      ))}
+      <p>
+        <button className="btn secondary" onClick={() => onRemove(index)}>
+          移除此候選
+        </button>
+      </p>
+    </div>
+  );
+});
+
+/** 已匯入清單（memo）：在上方打字時不跟著重 render。 */
+const ExistingList = memo(function ExistingList({
+  existing, canEdit, onChanged,
+}: {
+  existing: ExternalScore[];
+  canEdit: boolean;
+  onChanged: () => Promise<void>;
+}) {
+  return (
+    <>
+      <h3>已匯入的外部參考分數（{existing.length}）</h3>
+      {existing.length === 0 && <p className="muted">尚無匯入紀錄。</p>}
+      {existing.map((s) => (
+        <div key={s.id} className="card">
+          <b>{s.courseName}</b>
+          <span className="muted">・{s.teacher}・甜 {fmtScore(s.sweet)} 涼 {fmtScore(s.cool)} 推 {fmtScore(s.push)}
+            ・{s.status === "active" ? "顯示中" : s.status === "hidden" ? "已隱藏" : "待對應"}
+            {s.semester ? `・${s.semester}` : ""}</span>
+          <p className="small muted">
+            來源：{s.sourceLabel}
+            {s.sourceUrl && <>・<a href={s.sourceUrl} target="_blank" rel="noreferrer" style={{ color: "#c2255c" }}>原文連結</a></>}
+          </p>
+          <div className="row gap wrap">
+            {s.status !== "hidden" && (
+              <button className="btn secondary" disabled={!canEdit}
+                onClick={async () => { await setExternalScoreStatus(s.id, "hidden", existing); await onChanged(); }}>
+                隱藏
+              </button>
+            )}
+            {s.status === "hidden" && s.courseId && (
+              <button className="btn secondary" disabled={!canEdit}
+                onClick={async () => { await setExternalScoreStatus(s.id, "active", existing); await onChanged(); }}>
+                恢復顯示
+              </button>
+            )}
+            <button className="btn secondary" disabled={!canEdit}
+              onClick={async () => {
+                if (confirm(`刪除「${s.courseName}」這筆外部參考分數？`)) {
+                  await deleteExternalScore(s.id, existing); await onChanged();
+                }
+              }}>
+              刪除
+            </button>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+});
 
 /**
  * 管理後台手動匯入：
@@ -44,26 +199,57 @@ export default function ManualImport({
   const [existingNotes, setExistingNotes] = useState<PrivateNote[]>([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [parsing, setParsing] = useState(false);
 
-  async function reload() {
+  // 目錄索引只建一次（目錄陣列換新才重建），對應與搜尋都重用
+  const courseIndex = useMemo(() => buildCourseIndex(courses), [courses]);
+
+  const reload = useCallback(async () => {
     try { setExisting(await loadExternalScores()); } catch { /* 後台清單讀取失敗時保持空 */ }
     try { setExistingNotes(await loadPrivateNotes()); } catch { /* 私人筆記讀取失敗時保持空 */ }
-  }
-  useEffect(() => { void reload(); }, []);
+  }, []);
+  useEffect(() => { void reload(); }, [reload]);
 
   const existingKeys = useMemo(() => new Set(existing.map(externalScoreKey)), [existing]);
 
-  function handleParse() {
+  // 重複旗標一次算好傳給卡片，不在每張卡 render 時重掃
+  const duplicateFlags = useMemo(() => {
+    const seen = new Set<string>();
+    return drafts.map((d) => {
+      const key = externalScoreKey({
+        courseId: d.courseId, courseName: d.courseName, teacher: d.teacher,
+        sourceUrl: sourceUrl.trim() || undefined,
+      });
+      const dup = existingKeys.has(key) || seen.has(key);
+      seen.add(key);
+      return dup;
+    });
+  }, [drafts, existingKeys, sourceUrl]);
+
+  async function handleParse() {
     const candidates = parseManualImport(text);
-    setDrafts(candidates.map((c) => ({
-      ...c,
-      courseId: autoMatch(matchCourses(c, courses), c.teacher)?.id ?? null,
-      search: "",
-    })));
     if (!candidates.length) {
+      setDrafts([]);
       setMessage("沒有解析出課程與分數，請確認貼上內容包含課名與甜/涼/推薦分數（支援「推薦程度：5/5」「甜度 5/5」等寫法）。");
       return;
     }
+    // 分批計算對應並讓出主執行緒，解析多門時畫面不凍結
+    setParsing(true);
+    setMessage(`解析出 ${candidates.length} 門課，正在對應課程…`);
+    const next: Draft[] = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      next.push({
+        ...c,
+        courseId: autoMatch(matchCourses(c, courseIndex), c.teacher)?.id ?? null,
+      });
+      if (i % 4 === 3) {
+        setDrafts([...next]);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    setDrafts(next);
+    setParsing(false);
     const missingCount = candidates.filter((c) => c.sweet == null || c.cool == null || c.push == null).length;
     const noTeacher = candidates.filter((c) => !c.teacher).length;
     setMessage(
@@ -74,16 +260,12 @@ export default function ManualImport({
     );
   }
 
-  function updateDraft(i: number, patch: Partial<Draft>) {
+  const updateDraft = useCallback((i: number, patch: Partial<Draft>) => {
     setDrafts((ds) => ds.map((d, j) => (j === i ? { ...d, ...patch } : d)));
-  }
-
-  function draftKey(d: Draft): string {
-    return externalScoreKey({
-      courseId: d.courseId, courseName: d.courseName, teacher: d.teacher,
-      sourceUrl: sourceUrl.trim() || undefined,
-    });
-  }
+  }, []);
+  const removeDraft = useCallback((i: number) => {
+    setDrafts((ds) => ds.filter((_, j) => j !== i));
+  }, []);
 
   async function handleSave() {
     const valid = drafts.filter((d) => d.courseName.trim() &&
@@ -94,7 +276,7 @@ export default function ManualImport({
       const result = await saveExternalScores(valid
         .filter((d) => d.sweet != null || d.cool != null || d.push != null)
         .map((d) => {
-        const course = courses.find((c) => c.id === d.courseId);
+        const course = d.courseId ? courseIndex.byId.get(d.courseId) : undefined;
         return {
           courseId: d.courseId,
           courseName: course?.nameZh ?? d.courseName.trim(),
@@ -108,7 +290,7 @@ export default function ManualImport({
         };
       }), existing);
       const noteResult = await savePrivateNotes(valid.map((d) => {
-        const course = courses.find((c) => c.id === d.courseId);
+        const course = d.courseId ? courseIndex.byId.get(d.courseId) : undefined;
         return {
           courseId: d.courseId,
           courseName: course?.nameZh ?? d.courseName.trim(),
@@ -160,129 +342,26 @@ export default function ManualImport({
       <label>學期（選填，如 1142）</label>
       <input value={semester} onChange={(e) => setSemester(e.target.value)} placeholder="1142" />
       <p>
-        <button className="btn" disabled={!canEdit || !text.trim()} onClick={handleParse}>解析分數</button>
+        <button className="btn" disabled={!canEdit || !text.trim() || parsing} onClick={handleParse}>
+          {parsing ? "解析對應中…" : "解析分數"}
+        </button>
       </p>
       {!canEdit && <p className="small muted">你的角色沒有內容管理權限（需 super 或 content）。</p>}
       {message && <p className="small">{message}</p>}
 
-      {drafts.map((d, i) => {
-        const matches = matchCourses(d, courses);
-        const searchResults = d.search.trim()
-          ? courses.filter((c) => (c.nameZh + c.teacher + c.dept).includes(d.search.trim())).slice(0, 8)
-          : [];
-        const duplicate = existingKeys.has(draftKey(d)) ||
-          drafts.slice(0, i).some((other) => draftKey(other) === draftKey(d));
-        return (
-          <div key={i} className="card">
-            <div className="row between wrap gap">
-              <b>候選 {i + 1}</b>
-              <span className="small muted">信心 {Math.round(d.confidence * 100)}%{d.headerHint ? `・${d.headerHint}` : ""}</span>
-            </div>
-            {d.warnings.map((w) => <p key={w} className="small" style={{ color: "#e67700" }}>⚠ {w}</p>)}
-            {duplicate && <p className="small" style={{ color: "#c2255c" }}>⚠ 與既有匯入重複（同一來源連結＋課程），儲存時會跳過。</p>}
-            <div className="grid2">
-              <div>
-                <label>課名</label>
-                <input value={d.courseName} onChange={(e) => updateDraft(i, { courseName: e.target.value })} />
-              </div>
-              <div>
-                <label>老師</label>
-                <input value={d.teacher} onChange={(e) => updateDraft(i, { teacher: e.target.value })} />
-              </div>
-            </div>
-            <div className="grid2">
-              {(["sweet", "cool", "content", "push"] as const).map((f) => (
-                <div key={f}>
-                  <label>{{ sweet: "甜", cool: "涼", content: "料（內容，只存私人整理）", push: "推" }[f]}</label>
-                  <input inputMode="decimal" value={d[f] ?? ""}
-                    onChange={(e) => updateDraft(i, { [f]: parseScoreInput(e.target.value) })} />
-                </div>
-              ))}
-              <div>
-                <label>修課學期（如 1112）</label>
-                <input value={d.semester ?? ""} placeholder="文章沒寫可留空"
-                  onChange={(e) => updateDraft(i, { semester: e.target.value.trim() || undefined })} />
-              </div>
-            </div>
-            <label>評價內文（只存後台私人整理，前台不顯示，可編輯）</label>
-            <textarea rows={4} value={d.text}
-              onChange={(e) => updateDraft(i, { text: e.target.value })}
-              placeholder="這門課的評價內容；留空就不存私人筆記" />
-            <label>對應課程</label>
-            <select value={d.courseId ?? ""} onChange={(e) => updateDraft(i, { courseId: e.target.value || null })}>
-              <option value="">待對應（不顯示在課程頁）</option>
-              {matches.map((m) => (
-                <option key={m.course.id} value={m.course.id}>
-                  {m.course.nameZh}・{m.course.teacher}・{m.course.dept}・開課 {m.course.semesters?.join("/") ?? m.course.semester ?? "—"}（{m.reason}）
-                </option>
-              ))}
-              {d.courseId && !matches.some((m) => m.course.id === d.courseId) && (() => {
-                const c = courses.find((x) => x.id === d.courseId);
-                return c ? <option value={c.id}>{c.nameZh}・{c.teacher}・{c.dept}（手動選擇）</option> : null;
-              })()}
-            </select>
-            <label>手動搜尋選課</label>
-            <input value={d.search} onChange={(e) => updateDraft(i, { search: e.target.value })}
-              placeholder="輸入課名或老師搜尋…" />
-            {searchResults.map((c) => (
-              <p key={c.id} className="small">
-                <button className="text-btn" onClick={() => updateDraft(i, { courseId: c.id, search: "" })}>
-                  選 {c.nameZh}・{c.teacher}・{c.dept}・最近開課 {c.semester ?? "—"}
-                </button>
-              </p>
-            ))}
-            <p>
-              <button className="btn secondary" onClick={() => setDrafts((ds) => ds.filter((_, j) => j !== i))}>
-                移除此候選
-              </button>
-            </p>
-          </div>
-        );
-      })}
+      {drafts.map((d, i) => (
+        <DraftCard key={i} draft={d} index={i} duplicate={duplicateFlags[i] ?? false}
+          courseIndex={courseIndex} onUpdate={updateDraft} onRemove={removeDraft} />
+      ))}
       {drafts.length > 0 && (
         <p>
-          <button className="btn" disabled={!canEdit || busy} onClick={handleSave}>
+          <button className="btn" disabled={!canEdit || busy || parsing} onClick={handleSave}>
             {busy ? "儲存中…" : `確認儲存 ${drafts.length} 筆`}
           </button>
         </p>
       )}
 
-      <h3>已匯入的外部參考分數（{existing.length}）</h3>
-      {existing.length === 0 && <p className="muted">尚無匯入紀錄。</p>}
-      {existing.map((s) => (
-        <div key={s.id} className="card">
-          <b>{s.courseName}</b>
-          <span className="muted">・{s.teacher}・甜 {fmtScore(s.sweet)} 涼 {fmtScore(s.cool)} 推 {fmtScore(s.push)}
-            ・{s.status === "active" ? "顯示中" : s.status === "hidden" ? "已隱藏" : "待對應"}
-            {s.semester ? `・${s.semester}` : ""}</span>
-          <p className="small muted">
-            來源：{s.sourceLabel}
-            {s.sourceUrl && <>・<a href={s.sourceUrl} target="_blank" rel="noreferrer" style={{ color: "#c2255c" }}>原文連結</a></>}
-          </p>
-          <div className="row gap wrap">
-            {s.status !== "hidden" && (
-              <button className="btn secondary" disabled={!canEdit}
-                onClick={async () => { await setExternalScoreStatus(s.id, "hidden", existing); await reload(); }}>
-                隱藏
-              </button>
-            )}
-            {s.status === "hidden" && s.courseId && (
-              <button className="btn secondary" disabled={!canEdit}
-                onClick={async () => { await setExternalScoreStatus(s.id, "active", existing); await reload(); }}>
-                恢復顯示
-              </button>
-            )}
-            <button className="btn secondary" disabled={!canEdit}
-              onClick={async () => {
-                if (confirm(`刪除「${s.courseName}」這筆外部參考分數？`)) {
-                  await deleteExternalScore(s.id, existing); await reload();
-                }
-              }}>
-              刪除
-            </button>
-          </div>
-        </div>
-      ))}
+      <ExistingList existing={existing} canEdit={canEdit} onChanged={reload} />
     </div>
   );
 }

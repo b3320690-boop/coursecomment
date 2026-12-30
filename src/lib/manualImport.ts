@@ -371,26 +371,85 @@ function normKey(s: string): string {
   return s.toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
 }
 
-function similarity(a: string, b: string): number {
-  const x = normKey(a), y = normKey(b);
+/** 已正規化字串的相似度（與舊版 similarity 完全相同算法，只是正規化與字集預先算好）。 */
+function similarityNorm(x: string, setX: Set<string>, y: string, setY: Set<string>): number {
   if (!x || !y) return 0;
   if (x === y) return 1;
   if (x.includes(y) || y.includes(x)) return 0.85;
-  const setX = new Set(x), setY = new Set(y);
-  const inter = [...setX].filter((c) => setY.has(c)).length;
+  const [small, big] = setX.size <= setY.size ? [setX, setY] : [setY, setX];
+  let inter = 0;
+  for (const c of small) if (big.has(c)) inter++;
   return inter / Math.max(setX.size, setY.size);
+}
+
+interface TeacherPart { raw: string; norm: string; set: Set<string> }
+
+function splitTeacherParts(teacher: string): TeacherPart[] {
+  return teacher.split(/[,、]/).map((t) => t.trim()).filter(Boolean)
+    .map((raw) => { const norm = normKey(raw); return { raw, norm, set: new Set(norm) }; });
+}
+
+/**
+ * 課程目錄索引：全學期目錄 10,149 門，正規化課名/老師、字集、學期集合、
+ * 搜尋字串只在目錄載入後計算一次，之後每次對應/搜尋都重用。
+ * （舊版每筆候選、每次 render 都對全目錄重跑 regex 正規化與字集建立，
+ *   15 筆候選一次 render 實測約 2.3 秒，是後台填寫對應時卡頓主因。）
+ * 以 courses 陣列本身為鍵快取，目錄換新陣列時自動重建。
+ */
+export interface CourseIndex {
+  courses: Course[];
+  byId: Map<string, Course>;
+  entries: {
+    course: Course;
+    normName: string; nameSet: Set<string>;
+    normNameEn: string; nameEnSet: Set<string> | null; nameEnAsciiOnly: boolean;
+    normTeacher: string; teacherSet: Set<string>;
+    teacherParts: TeacherPart[];
+    semesters: Set<string>;
+    haystack: string;
+  }[];
+}
+
+const indexCache = new WeakMap<Course[], CourseIndex>();
+
+export function buildCourseIndex(courses: Course[]): CourseIndex {
+  const cached = indexCache.get(courses);
+  if (cached) return cached;
+  const index: CourseIndex = {
+    courses,
+    byId: new Map(courses.map((c) => [c.id, c])),
+    entries: courses.map((course) => {
+      const normName = normKey(course.nameZh);
+      const normNameEn = course.nameEn ? normKey(course.nameEn) : "";
+      const normTeacher = normKey(course.teacher);
+      return {
+        course,
+        normName, nameSet: new Set(normName),
+        normNameEn, nameEnSet: course.nameEn ? new Set(normNameEn) : null,
+        nameEnAsciiOnly: !/[^\x00-\x7f]/.test(normNameEn),
+        normTeacher, teacherSet: new Set(normTeacher),
+        teacherParts: splitTeacherParts(course.teacher),
+        semesters: new Set(course.semesters ?? []),
+        haystack: course.nameZh + course.teacher + course.dept,
+      };
+    }),
+  };
+  indexCache.set(courses, index);
+  return index;
+}
+
+function toIndex(courses: Course[] | CourseIndex): CourseIndex {
+  return Array.isArray(courses) ? buildCourseIndex(courses) : courses;
 }
 
 /** 老師相符度：多位老師（、或,分隔）逐人比對取平均最佳配對，
  *  文章只寫其中一位合開老師也能配到；同課名不同老師分數會明顯較低。 */
-function teacherSimilarity(a: string, b: string): number {
-  const pa = a.split(/[,、]/).map((t) => t.trim()).filter(Boolean);
-  const pb = b.split(/[,、]/).map((t) => t.trim()).filter(Boolean);
+function teacherSimilarityParts(pa: TeacherPart[], pb: TeacherPart[]): number {
   if (!pa.length || !pb.length) return 0;
   const best = pa.map((x) => Math.max(...pb.map((y) => {
     // 文章只寫姓氏（如「蔡」）時，姓氏相符給 0.9（不給滿分，同姓多人靠學期與人工確認區分）
-    if (x.length === 1 && y.startsWith(x)) return 0.9;
-    return similarity(x, y);
+    if (x.raw.length === 1 && y.raw.startsWith(x.raw)) return 0.9;
+    return similarityNorm(x.norm, x.set, y.norm, y.set);
   })));
   return best.reduce((sum, v) => sum + v, 0) / best.length;
 }
@@ -398,44 +457,107 @@ function teacherSimilarity(a: string, b: string): number {
 const isSurnameOnly = (teacher: string) =>
   /^[\u4e00-\u9fff](、[\u4e00-\u9fff])*$/.test(teacher.trim());
 
-/** 依課名+老師在目錄中找候選課程；分數不夠高時不自動配對，避免亂配。 */
+/** 依課名+老師在目錄中找候選課程；分數不夠高時不自動配對，避免亂配。
+ *  評分公式與舊版完全相同，只是改用預先計算的索引與同名/同老師快取。 */
 export function matchCourses(
   candidate: Pick<ImportCandidate, "courseName" | "teacher" | "semester">,
-  courses: Course[],
+  courses: Course[] | CourseIndex,
   limit = 5
 ): CourseMatch[] {
+  const index = toIndex(courses);
   const surnameOnly = !!candidate.teacher && isSurnameOnly(candidate.teacher);
-  const scored = courses.map((course) => {
-    const nameScore = Math.max(
-      similarity(candidate.courseName, course.nameZh),
-      course.nameEn ? similarity(candidate.courseName, course.nameEn) : 0
-    );
-    const teacherScore = candidate.teacher ? teacherSimilarity(candidate.teacher, course.teacher) : 0;
+  const candName = normKey(candidate.courseName);
+  const candNameSet = new Set(candName);
+  const candTeacher = normKey(candidate.teacher);
+  const candTeacherSet = new Set(candTeacher);
+  const candTeacherParts = splitTeacherParts(candidate.teacher);
+  // 候選課名沒有英數字時，純英文課名的相似度必為 0（無共同字元），可直接跳過
+  const candHasAscii = /[a-z0-9]/.test(candName);
+  // 同課名（跨系所/分班重複條目）與同老師在目錄中大量重複，快取後只算一次
+  const nameScoreCache = new Map<string, number>();
+  const teacherScoreCache = new Map<string, number>();
+  const swappedNameCache = new Map<string, number>(); // sim(老師, 課名)
+  const swappedTeacherCache = new Map<string, number>(); // sim(課名, 老師)
+
+  type Scored = Omit<CourseMatch, "reason"> & { offeredInSemester: boolean };
+  const scored: Scored[] = [];
+  for (const e of index.entries) {
+    const nameKey = `${e.normName}\0${e.normNameEn}`;
+    let nameScore = nameScoreCache.get(nameKey);
+    if (nameScore === undefined) {
+      nameScore = Math.max(
+        similarityNorm(candName, candNameSet, e.normName, e.nameSet),
+        e.nameEnSet && (candHasAscii || !e.nameEnAsciiOnly)
+          ? similarityNorm(candName, candNameSet, e.normNameEn, e.nameEnSet) : 0
+      );
+      nameScoreCache.set(nameKey, nameScore);
+    }
     // 課名與老師互換寫法（「課名 老師」被猜反）時也能配到
-    const swapped = Math.max(
-      similarity(candidate.teacher, course.nameZh) * 0.9,
-      similarity(candidate.courseName, course.teacher) * 0.5
-    );
-    const offeredInSemester = !!candidate.semester &&
-      (course.semesters?.includes(candidate.semester) ?? false);
+    let swappedByName = swappedNameCache.get(e.normName);
+    if (swappedByName === undefined) {
+      swappedByName = similarityNorm(candTeacher, candTeacherSet, e.normName, e.nameSet) * 0.9;
+      swappedNameCache.set(e.normName, swappedByName);
+    }
+    let swappedByTeacher = swappedTeacherCache.get(e.course.teacher);
+    if (swappedByTeacher === undefined) {
+      swappedByTeacher = similarityNorm(candName, candNameSet, e.normTeacher, e.teacherSet) * 0.5;
+      swappedTeacherCache.set(e.course.teacher, swappedByTeacher);
+    }
+    const swapped = Math.max(swappedByName, swappedByTeacher);
+    // 上界剪枝：主分數最高 nameScore*0.7+0.25+0.05，連同 swapped 都不到門檻就不必算老師分
+    if (Math.max(nameScore * 0.7 + 0.3, swapped) < 0.45) continue;
+    let teacherScore = 0;
+    if (candidate.teacher) {
+      const cached = teacherScoreCache.get(e.course.teacher);
+      if (cached !== undefined) teacherScore = cached;
+      else {
+        teacherScore = teacherSimilarityParts(candTeacherParts, e.teacherParts);
+        teacherScoreCache.set(e.course.teacher, teacherScore);
+      }
+    }
+    const offeredInSemester = !!candidate.semester && e.semesters.has(candidate.semester);
     const score = Math.min(1, Math.max(
       nameScore * 0.7 + teacherScore * 0.25 + (offeredInSemester ? 0.05 : 0),
       swapped
     ));
-    const baseReason =
-      nameScore >= 0.99 && teacherScore >= 0.99 ? "課名與老師完全符合"
-      : nameScore >= 0.85 && surnameOnly && teacherScore >= 0.85
-        ? "課名符合、老師姓氏符合（文章只寫姓氏）"
-      : nameScore >= 0.85 ? "課名高度相符"
-      : teacherScore >= 0.99 ? "老師符合、課名部分相符"
-      : "部分相符，請人工確認";
-    const reason = offeredInSemester ? `${baseReason}、${candidate.semester} 有開課` : baseReason;
-    return { course, score, nameScore, teacherScore, reason };
-  });
+    if (score >= 0.45) {
+      scored.push({ course: e.course, score, nameScore, teacherScore, offeredInSemester });
+    }
+  }
   return scored
-    .filter((m) => m.score >= 0.45)
     .sort((a, b) => b.score - a.score)
-    .slice(0, limit);
+    .slice(0, limit)
+    .map(({ offeredInSemester, ...m }) => {
+      const baseReason =
+        m.nameScore >= 0.99 && m.teacherScore >= 0.99 ? "課名與老師完全符合"
+        : m.nameScore >= 0.85 && surnameOnly && m.teacherScore >= 0.85
+          ? "課名符合、老師姓氏符合（文章只寫姓氏）"
+        : m.nameScore >= 0.85 ? "課名高度相符"
+        : m.teacherScore >= 0.99 ? "老師符合、課名部分相符"
+        : "部分相符，請人工確認";
+      const reason = offeredInSemester ? `${baseReason}、${candidate.semester} 有開課` : baseReason;
+      return { ...m, reason };
+    });
+}
+
+/** 手動搜尋選課：用預先串好的 haystack 比對，湊滿 limit 筆就停，不掃完整份目錄。
+ *  結果順序與舊版 filter().slice() 相同（目錄順序前 N 筆）。 */
+export function searchCourses(
+  courses: Course[] | CourseIndex,
+  term: string,
+  limit = 8
+): Course[] {
+  const q = term.trim();
+  if (!q) return [];
+  const index = toIndex(courses);
+  const out: Course[] = [];
+  for (const e of index.entries) {
+    if (e.haystack.includes(q)) {
+      out.push(e.course);
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
 }
 
 /** 自動選定條件：課名與老師都要高度相符（老師對不上不自動選，
