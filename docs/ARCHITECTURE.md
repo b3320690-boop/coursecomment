@@ -4,9 +4,13 @@
 Spark 免費方案不提供 App Hosting 與 Cloud Functions，網站為靜態輸出
 （Next.js output: export）放 Firebase Hosting；Firestore 免費額度有限
 （每日讀取 5 萬次、寫入 2 萬次），因此：
-- **課程目錄與搜尋索引**：`scripts/sync-catalog.mjs` 抓課程 API 產生
-  `public/data/catalog.json`，由 Hosting CDN 提供、瀏覽器快取；
-  搜尋、篩選、排序全部在前端做，幾乎不耗 Firestore 讀取。
+- **課程目錄與搜尋索引**：`scripts/sync-catalog.mjs` 抓課程 API 全部學期
+  （current + history，1112 起）以 dept+courseNo+teacher 跨學期聚合，
+  所有開過的課都能搜尋/對應/評分，不只限目前學期；同課不同老師是
+  不同條目、評價不混，多位老師合開正規化（排序去重）後視為一組。
+  產生 `public/data/catalog.json`（約 1 萬門、gzip 約 0.6 MB），由 Hosting
+  CDN 提供、瀏覽器快取；搜尋、篩選（含開課學期）、排序全部在前端做，
+  幾乎不耗 Firestore 讀取。即時人數與教室只帶目前學期資料。
 - **首頁／排行榜／最新心得與課程／老師平均**：前端讀最近 500 則 published
   評價即時計算（免費版無 Cloud Function 彙總/快照）。老師綜合分 = 所有評價推分直接平均。
   動態路由 /courses/<id>/、/teachers/<name>/ 只產生殼頁，Hosting rewrite 導向殼頁，
@@ -21,7 +25,7 @@ Spark 免費方案不提供 App Hosting 與 Cloud Functions，網站為靜態輸
   Turnstile 與伺服器端速率限制需伺服器驗證，免費版不使用，升級 Blaze 後加回
   （functions/ 與 src/components/turnstile.tsx 已保留）。
 - **課程 API 同步**：每日一次（配合 API 約 09:00 更新），只抓靜態 JSON 並快取，
-  不高頻率請求學校系統；同步失敗保留舊目錄。
+  不高頻率請求學校系統；歷史學期抓取失敗只跳過該學期，current 失敗才保留舊目錄。
 
 代價：無伺服器端把關（防灌水較弱）、即時計算只看最近 500 則評價；
 課程目錄每日更新一次。

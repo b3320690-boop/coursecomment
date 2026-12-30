@@ -55,7 +55,7 @@ export default function CoursePage() {
         <summary>課程資訊</summary>
         <p className="small">
           課號 {course.courseNo}・{course.credit ?? "—"} 學分・{course.compulsory ? "必修" : "選修"}
-          {course.semester && <>・學期 {course.semester}</>}
+          {course.semesters?.length ? <>・開課學期 {course.semesters.join("、")}</> : course.semester && <>・學期 {course.semester}</>}
           {course.room && <>・教室 {course.room}</>}
           {course.english && <>・英語授課</>}
           {course.tags?.length ? <>・{course.tags.join("、")}</> : null}

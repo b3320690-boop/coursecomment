@@ -53,7 +53,7 @@ export default function ManualImport({
     const candidates = parseManualImport(text);
     setDrafts(candidates.map((c) => ({
       ...c,
-      courseId: autoMatch(matchCourses(c, courses))?.id ?? null,
+      courseId: autoMatch(matchCourses(c, courses), c.teacher)?.id ?? null,
       search: "",
     })));
     if (!candidates.length) {
@@ -185,7 +185,7 @@ export default function ManualImport({
               <option value="">待對應（不顯示在課程頁）</option>
               {matches.map((m) => (
                 <option key={m.course.id} value={m.course.id}>
-                  {m.course.nameZh}・{m.course.teacher}・{m.course.dept}（{m.reason}）
+                  {m.course.nameZh}・{m.course.teacher}・{m.course.dept}・開課 {m.course.semesters?.join("/") ?? m.course.semester ?? "—"}（{m.reason}）
                 </option>
               ))}
               {d.courseId && !matches.some((m) => m.course.id === d.courseId) && (() => {
@@ -199,7 +199,7 @@ export default function ManualImport({
             {searchResults.map((c) => (
               <p key={c.id} className="small">
                 <button className="text-btn" onClick={() => updateDraft(i, { courseId: c.id, search: "" })}>
-                  選 {c.nameZh}・{c.teacher}・{c.dept}
+                  選 {c.nameZh}・{c.teacher}・{c.dept}・最近開課 {c.semester ?? "—"}
                 </button>
               </p>
             ))}

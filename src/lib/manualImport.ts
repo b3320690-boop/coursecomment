@@ -24,6 +24,8 @@ export interface ImportCandidate {
 export interface CourseMatch {
   course: Course;
   score: number; // 0–1
+  nameScore: number;
+  teacherScore: number; // 老師相符度（多位老師逐人比對）
   reason: string;
 }
 
@@ -283,6 +285,16 @@ function similarity(a: string, b: string): number {
   return inter / Math.max(setX.size, setY.size);
 }
 
+/** 老師相符度：多位老師（、或,分隔）逐人比對取平均最佳配對，
+ *  文章只寫其中一位合開老師也能配到；同課名不同老師分數會明顯較低。 */
+function teacherSimilarity(a: string, b: string): number {
+  const pa = a.split(/[,、]/).map((t) => t.trim()).filter(Boolean);
+  const pb = b.split(/[,、]/).map((t) => t.trim()).filter(Boolean);
+  if (!pa.length || !pb.length) return 0;
+  const best = pa.map((x) => Math.max(...pb.map((y) => similarity(x, y))));
+  return best.reduce((sum, v) => sum + v, 0) / best.length;
+}
+
 /** 依課名+老師在目錄中找候選課程；分數不夠高時不自動配對，避免亂配。 */
 export function matchCourses(
   candidate: Pick<ImportCandidate, "courseName" | "teacher">,
@@ -294,7 +306,7 @@ export function matchCourses(
       similarity(candidate.courseName, course.nameZh),
       course.nameEn ? similarity(candidate.courseName, course.nameEn) : 0
     );
-    const teacherScore = candidate.teacher ? similarity(candidate.teacher, course.teacher) : 0;
+    const teacherScore = candidate.teacher ? teacherSimilarity(candidate.teacher, course.teacher) : 0;
     // 課名與老師互換寫法（「課名 老師」被猜反）時也能配到
     const swapped = Math.max(
       similarity(candidate.teacher, course.nameZh) * 0.9,
@@ -306,7 +318,7 @@ export function matchCourses(
       : nameScore >= 0.85 ? "課名高度相符"
       : teacherScore >= 0.99 ? "老師符合、課名部分相符"
       : "部分相符，請人工確認";
-    return { course, score, reason };
+    return { course, score, nameScore, teacherScore, reason };
   });
   return scored
     .filter((m) => m.score >= 0.45)
@@ -314,11 +326,25 @@ export function matchCourses(
     .slice(0, limit);
 }
 
-/** 只有高分且明顯領先時才自動選定，否則交管理員選擇。 */
-export function autoMatch(matches: CourseMatch[]): Course | null {
-  const [top, second] = matches;
-  if (!top || top.score < 0.8) return null;
-  if (second && top.score - second.score < 0.08 && second.course.id !== top.course.id) return null;
+/** 自動選定條件：課名與老師都要高度相符（老師對不上不自動選，
+ *  例如同課名不同老師、或異體字夏皓清/夏晧清，交管理員確認）；
+ *  且明顯領先第二名。例外：前幾名是同課名+同老師的跨系所/分班重複條目時，
+ *  選開課學期最多、最近開課的那筆。 */
+export function autoMatch(matches: CourseMatch[], candidateTeacher = ""): Course | null {
+  const [top] = matches;
+  if (!top || top.score < 0.8 || top.nameScore < 0.85) return null;
+  if (candidateTeacher && top.teacherScore < 0.85) return null;
+  const tied = matches.filter((m) => top.score - m.score < 0.08);
+  if (tied.length > 1) {
+    const sameCourse = tied.every(
+      (m) => m.course.nameZh === top.course.nameZh && m.course.teacher === top.course.teacher
+    );
+    if (!sameCourse) return null;
+    return [...tied].sort((a, b) =>
+      (b.course.semesters?.length ?? 0) - (a.course.semesters?.length ?? 0) ||
+      (b.course.semester ?? "").localeCompare(a.course.semester ?? "")
+    )[0].course;
+  }
   return top.course;
 }
 

@@ -67,7 +67,7 @@ function AdvancedSearch() {
             <select value={compulsory} onChange={(e) => setCompulsory(e.target.value)}>
               <option value="">全部</option><option value="true">必修</option><option value="false">選修</option>
             </select></div>
-          <div><label>學期</label>
+          <div><label>開課學期</label>
             <select value={semester} onChange={(e) => setSemester(e.target.value)}>
               <option value="">全部</option>{semesters.map((s) => <option key={s} value={s}>{s}</option>)}
             </select></div>

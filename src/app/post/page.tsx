@@ -156,7 +156,7 @@ function PostForm() {
           <input placeholder="搜尋課名或老師…" value={q} onChange={(e) => setQ(e.target.value)} />
           {candidates.map((c) => (
             <div key={c.id} className="rank-row" onClick={() => setCourse(c)} style={{ cursor: "pointer", marginTop: 8 }}>
-              <span>{c.nameZh}<span className="muted small">・{c.teacher}・{c.dept}</span></span>
+              <span>{c.nameZh}<span className="muted small">・{c.teacher}・{c.dept}・最近開課 {c.semester ?? "—"}</span></span>
             </div>
           ))}
         </>
