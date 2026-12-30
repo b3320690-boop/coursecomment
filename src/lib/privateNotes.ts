@@ -37,6 +37,8 @@ export async function loadPrivateNotes(): Promise<PrivateNote[]> {
 export interface SaveNotesResult {
   saved: PrivateNote[];
   duplicates: PrivateNote[];
+  /** 逐筆寫入失敗（不整批連坐），含課名與錯誤代碼供後台顯示。 */
+  failed: { courseName: string; error: string }[];
 }
 
 /**
@@ -62,18 +64,29 @@ export async function savePrivateNotes(
     seen.add(key);
     saved.push({ ...item, id: crypto.randomUUID(), createdAt: now, updatedAt: now });
   }
-  if (saved.length === 0) return { saved, duplicates };
+  if (saved.length === 0) return { saved, duplicates, failed: [] };
 
   if (!firebaseEnabled) {
     writeLocal([...saved, ...readLocal()]);
-    return { saved, duplicates };
+    return { saved, duplicates, failed: [] };
   }
-  const { doc, writeBatch } = await import("firebase/firestore");
+  // 逐筆寫入：一筆不合規只失敗該筆，不用 batch 整批連坐。
+  const { doc, setDoc } = await import("firebase/firestore");
   const db = getDb()!;
-  const batch = writeBatch(db);
-  for (const n of saved) batch.set(doc(db, "privateNotes", n.id), n);
-  await batch.commit();
-  return { saved, duplicates };
+  const ok: PrivateNote[] = [];
+  const failed: SaveNotesResult["failed"] = [];
+  for (const n of saved) {
+    try {
+      await setDoc(doc(db, "privateNotes", n.id), n);
+      ok.push(n);
+    } catch (e) {
+      failed.push({
+        courseName: n.courseName,
+        error: (e as { code?: string })?.code ?? (e instanceof Error ? e.message : String(e)),
+      });
+    }
+  }
+  return { saved: ok, duplicates, failed };
 }
 
 /** 手動新增一筆（不去重）。 */

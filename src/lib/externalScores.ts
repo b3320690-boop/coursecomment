@@ -77,6 +77,8 @@ export async function loadExternalScoresForCourse(courseId: string): Promise<Ext
 export interface SaveExternalResult {
   saved: ExternalScore[];
   duplicates: ExternalScore[];
+  /** 逐筆寫入失敗（不整批連坐），含課名與錯誤代碼供後台顯示。 */
+  failed: { courseName: string; error: string }[];
 }
 
 /**
@@ -97,20 +99,32 @@ export async function saveExternalScores(
     seen.add(key);
     saved.push({ ...item, id: crypto.randomUUID(), createdAt: now, updatedAt: now });
   }
-  if (saved.length === 0) return { saved, duplicates };
+  if (saved.length === 0) return { saved, duplicates, failed: [] };
 
   if (!firebaseEnabled) {
     writeLocal([...saved, ...readLocal()]);
     invalidateRemote();
-    return { saved, duplicates };
+    return { saved, duplicates, failed: [] };
   }
-  const { doc, writeBatch } = await import("firebase/firestore");
+  // 逐筆寫入：一筆不合規（例如分數超出 rules 範圍）只失敗該筆，
+  // 不用 batch 整批連坐，後台能指出是哪一門課出問題。
+  const { doc, setDoc } = await import("firebase/firestore");
   const db = getDb()!;
-  const batch = writeBatch(db);
-  for (const s of saved) batch.set(doc(db, "externalScores", s.id), s);
-  await batch.commit();
+  const ok: ExternalScore[] = [];
+  const failed: SaveExternalResult["failed"] = [];
+  for (const s of saved) {
+    try {
+      await setDoc(doc(db, "externalScores", s.id), s);
+      ok.push(s);
+    } catch (e) {
+      failed.push({
+        courseName: s.courseName,
+        error: (e as { code?: string })?.code ?? (e instanceof Error ? e.message : String(e)),
+      });
+    }
+  }
   invalidateRemote();
-  return { saved, duplicates };
+  return { saved: ok, duplicates, failed };
 }
 
 /** 寫入後通知 store 清快取，前台平均/排行榜下次進頁面即時反映。 */

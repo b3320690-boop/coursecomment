@@ -33,7 +33,8 @@ interface ManualImportDraft {
 const fmtScore = (v: number | null) => (v == null ? "—" : v.toFixed(1));
 const parseScoreInput = (v: string): number | null => {
   const n = parseFloat(v);
-  return Number.isFinite(n) && n >= 1 && n <= 5 ? Math.round(n * 10) / 10 : null;
+  // 外部文章分數可能低於 1（如 0.5/5），匯入允許 0–5
+  return Number.isFinite(n) && n >= 0 && n <= 5 ? Math.round(n * 10) / 10 : null;
 };
 
 /** 輸入停頓約 180ms 後才更新，避免每打一字就掃全目錄搜尋。 */
@@ -632,8 +633,12 @@ export default function ManualImport({
         valid.filter((d) => d.sweet != null || d.cool != null || d.push != null || d.content != null)
           .map(toScoreItem), existing);
       anySaved = anySaved || result.saved.length > 0;
+      if (result.failed.length) anyError = true;
       scoreText = `外部參考分數：儲存 ${result.saved.length} 筆` +
         (result.duplicates.length ? `、已匯入過跳過 ${result.duplicates.length} 筆` : "") +
+        (result.failed.length
+          ? `、失敗 ${result.failed.length} 筆（${result.failed.map((f) => `${f.courseName}：${f.error}`).join("；")}）`
+          : "") +
         (result.saved.some((x) => x.status === "pending") ? "（含待對應）" : "");
     } catch (e) {
       anyError = true;
@@ -644,8 +649,12 @@ export default function ManualImport({
     try {
       const noteResult = await savePrivateNotes(valid.map(toNoteItem), existingNotes);
       anySaved = anySaved || noteResult.saved.length > 0;
+      if (noteResult.failed.length) anyError = true;
       noteText = `評價內文：儲存 ${noteResult.saved.length} 筆` +
-        (noteResult.duplicates.length ? `、已匯入過跳過 ${noteResult.duplicates.length} 筆` : "");
+        (noteResult.duplicates.length ? `、已匯入過跳過 ${noteResult.duplicates.length} 筆` : "") +
+        (noteResult.failed.length
+          ? `、失敗 ${noteResult.failed.length} 筆（${noteResult.failed.map((f) => `${f.courseName}：${f.error}`).join("；")}）`
+          : "");
     } catch (e) {
       anyError = true;
       const code = (e as { code?: string })?.code ?? (e instanceof Error ? e.message : String(e));
@@ -656,7 +665,7 @@ export default function ManualImport({
     const summary = `${scoreText}；${noteText}。`;
     if (anyError) {
       // 失敗不清除草稿，可修正後再按一次
-      setSaveMessage({ ok: false, text: `${summary}草稿已保留，請確認管理員登入狀態與網路後再試。` });
+      setSaveMessage({ ok: false, text: `${summary}草稿已保留，修正失敗筆後再按一次儲存（已成功的會自動跳過）。` });
       await reload();
       return;
     }

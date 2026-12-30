@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.2.4";
+export const APP_VERSION = "1.2.5";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.2.5",
+    date: "2026-12-30",
+    title: "修復手動匯入儲存權限錯誤",
+    items: [
+      "修復後台手動匯入儲存出現 permission-denied：外部文章低於 1 分的分數（如 0.5/5）現在可正常匯入。",
+      "匯入改為逐筆儲存，單筆失敗不再整批失敗，結果會指出是哪一門課與錯誤原因。",
+    ],
+  },
   {
     version: "1.2.4",
     date: "2026-12-30",
