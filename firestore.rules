@@ -72,6 +72,7 @@ service cloud.firestore {
     // 只有管理員（super/content）可讀寫；前台不讀取，一般使用者完全看不到。
     function validPrivateNote(d) {
       return validScore(d.sweet) && validScore(d.cool) && validScore(d.push)
+        && validScore(d.get('content', null))
         && (d.courseId == null || d.courseId is string)
         && d.courseName is string && d.teacher is string
         && d.text is string && d.text.size() <= 20000

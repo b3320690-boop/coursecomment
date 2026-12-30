@@ -122,6 +122,7 @@ export interface PrivateNote {
   sweet: number | null;
   cool: number | null;
   push: number | null;
+  content?: number | null; // 「內容/料」分數，只存私人筆記，不進公開 externalScores
   text: string; // 評價內文（私人整理用）
   semester?: string;
   sourceUrl?: string;

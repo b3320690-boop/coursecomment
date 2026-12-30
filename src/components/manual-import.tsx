@@ -100,7 +100,7 @@ export default function ManualImport({
           courseName: course?.nameZh ?? d.courseName.trim(),
           teacher: course?.teacher ?? d.teacher.trim(),
           sweet: d.sweet, cool: d.cool, push: d.push,
-          semester: semester.trim() || undefined,
+          semester: d.semester || semester.trim() || undefined,
           sourceUrl: sourceUrl.trim() || undefined,
           sourceLabel: sourceLabel.trim() || "外部來源",
           status: d.courseId ? ("active" as const) : ("pending" as const),
@@ -113,9 +113,9 @@ export default function ManualImport({
           courseId: d.courseId,
           courseName: course?.nameZh ?? d.courseName.trim(),
           teacher: course?.teacher ?? d.teacher.trim(),
-          sweet: d.sweet, cool: d.cool, push: d.push,
+          sweet: d.sweet, cool: d.cool, push: d.push, content: d.content,
           text: d.text.trim(),
-          semester: semester.trim() || undefined,
+          semester: d.semester || semester.trim() || undefined,
           sourceUrl: sourceUrl.trim() || undefined,
           sourceLabel: sourceLabel.trim() || "外部來源",
           createdBy,
@@ -142,7 +142,7 @@ export default function ManualImport({
       <p className="small muted">
         貼上文章文字，系統截取課程、甜／涼／推分數與每門課的評價內文供你確認。
         分數會以「外部參考分數」顯示在課程頁；<b>評價內文只存進後台「評價整理」私人筆記，
-        前台不顯示、一般使用者看不到</b>。外部參考分數不計入站內平均與排行榜，「料」留空。
+        前台不顯示、一般使用者看不到</b>。外部參考分數不計入站內平均與排行榜；「內容/料」分數只存私人整理，不公開。
       </p>
       <label>文章文字（分數公開顯示，評價內文只存後台私人整理）</label>
       <textarea rows={8} value={text} onChange={(e) => setText(e.target.value)}
@@ -191,16 +191,17 @@ export default function ManualImport({
               </div>
             </div>
             <div className="grid2">
-              {(["sweet", "cool", "push"] as const).map((f) => (
+              {(["sweet", "cool", "content", "push"] as const).map((f) => (
                 <div key={f}>
-                  <label>{{ sweet: "甜", cool: "涼", push: "推" }[f]}</label>
+                  <label>{{ sweet: "甜", cool: "涼", content: "料（內容，只存私人整理）", push: "推" }[f]}</label>
                   <input inputMode="decimal" value={d[f] ?? ""}
                     onChange={(e) => updateDraft(i, { [f]: parseScoreInput(e.target.value) })} />
                 </div>
               ))}
               <div>
-                <label>料</label>
-                <input value="" disabled placeholder="外部來源無此項" />
+                <label>修課學期（如 1112）</label>
+                <input value={d.semester ?? ""} placeholder="文章沒寫可留空"
+                  onChange={(e) => updateDraft(i, { semester: e.target.value.trim() || undefined })} />
               </div>
             </div>
             <label>評價內文（只存後台私人整理，前台不顯示，可編輯）</label>

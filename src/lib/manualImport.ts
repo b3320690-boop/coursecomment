@@ -16,6 +16,10 @@ export interface ImportCandidate {
   sweet: number | null;
   cool: number | null;
   push: number | null;
+  /** 「內容/料」分數：只存管理員私人筆記，不進公開 externalScores */
+  content: number | null;
+  /** 文章標題行寫的修課學期（如 111-2 → "1112"）；沒寫為 undefined */
+  semester?: string;
   /** 0–1，依分數完整度與課名是否辨識估計 */
   confidence: number;
   warnings: string[];
@@ -34,13 +38,15 @@ export interface CourseMatch {
   reason: string;
 }
 
-type ScoreField = "sweet" | "cool" | "push";
+type ScoreField = "sweet" | "cool" | "push" | "content";
 
 const LABELS: { field: ScoreField; pattern: string }[] = [
   { field: "sweet", pattern: "甜度|甜" },
   { field: "cool", pattern: "涼度|輕鬆度|涼" },
   // 「推薦程度：5/5」「推薦：4分」「推：4.5」都要能抓
   { field: "push", pattern: "推薦程度|推薦指數|推薦分數|推薦度|推薦|總評|整體評價|整體|推" },
+  // 「內容：5/5」對應站內的「料」；只存私人筆記
+  { field: "content", pattern: "內容|料度|料" },
 ];
 
 /** 全形數字/標點轉半形，方便解析。 */
@@ -162,13 +168,53 @@ function cleanHeaderLine(line: string): string {
 interface CourseGuess {
   courseName: string;
   teacher: string;
+  semester?: string;
   headerHint: string;
   /** 標題在 segment 中的起始位置（切評價內文邊界用）；找不到為 segment 長度 */
   headerStart: number;
 }
 
+
+/** 章節標題行，如「=========第一章：中文思辨與表達=========」 */
+const CHAPTER_RE = /^={3,}.*={3,}$/;
+
+/**
+ * 結構化標題行：「111-2 中文思辨與表達（二）蔡教授 A」
+ * 「111-1 跨院選修(醫) 新藥開發 趙教授 A+」
+ * 「114-1 博雅向度四 現今科技與社會 于教授、張教授、薛教授 A+」
+ * 「(同學分享) 114-1 博雅向度一 生命禮儀與文化詮釋 楊教授 A」
+ * 老師只有姓氏，semester 轉成 1112 格式；類別前綴不混進課名
+ * （「運動與健康：體適能」冒號前綴是目錄課名的一部分，保留）。
+ */
+function parseStructuredHeader(line: string): Omit<CourseGuess, "headerStart"> | null {
+  const m = line.match(
+    /^(?:\(同學分享\)\s*)?(\d{3})-([123])\s+(.+?)\s*([\u4e00-\u9fff]教授(?:、[\u4e00-\u9fff]教授)*)\s*([A-F][+-]?)?$/
+  );
+  if (!m) return null;
+  const courseName = m[3]
+    .replace(/^跨院選修\([^)]*\)\s*/, "")
+    .replace(/^博雅向度[一二三四五六]\s*/, "")
+    .replace(/^(博雅課程|跨院選修|通識課程)\s+/, "")
+    .trim();
+  if (!courseName) return null;
+  const teacher = m[4].split("、").map((t) => t.replace(/教授$/, "")).join("、");
+  return { courseName, teacher, semester: `${m[1]}${m[2]}`, headerHint: line };
+}
+
 /** 從分數組之前的文字猜課名與老師；猜不準時留空並警告，交管理員修正，不亂配。 */
 function guessCourseTeacher(segment: string): CourseGuess {
+  // 結構化標題行優先（學期+類別+課名+姓氏教授+成績），取最後一個符合的行
+  {
+    const rawLines = segment.split("\n");
+    let offset = 0;
+    let found: CourseGuess | null = null;
+    for (const raw of rawLines) {
+      const parsed = parseStructuredHeader(normalizeText(raw).trim());
+      if (parsed) found = { ...parsed, headerStart: offset };
+      offset += raw.length + 1;
+    }
+    if (found) return found;
+  }
   const labeledCourse = segment.match(/(?:課程名稱|課程|課名)\s*[:：]\s*([^\n,，;；]+?)(?=\s*(?:授課老師|授課教師|老師|教師|教授)\s*[:：]|\n|$)/);
   const labeledTeacher = segment.match(/(?:授課老師|授課教師|老師|教師|教授)\s*[:：]\s*([^\n,，;；]+)/);
   if (labeledCourse || labeledTeacher) {
@@ -237,12 +283,16 @@ function guessCourseTeacher(segment: string): CourseGuess {
 
 /** 清理評價內文：去掉頭尾的分隔線/分類標題/成績行，壓縮多餘空行。 */
 function cleanBodyText(rawBody: string): string {
-  const lines = rawBody.split("\n").map((l) => l.trim());
+  let lines = rawBody.split("\n").map((l) => l.trim());
+  // 章節標題/分類標題之後是下一章前言，不屬於這門課的評價
+  const cut = lines.findIndex((l) => CHAPTER_RE.test(l) || CATEGORY_RE.test(l));
+  if (cut >= 0) lines = lines.slice(0, cut);
   const isJunk = (l: string) =>
-    !l || /^[-—_=~*]+$/.test(l) || CATEGORY_RE.test(l) ||
+    !l || /^[-—_=~*]+$/.test(l) || CATEGORY_RE.test(l) || CHAPTER_RE.test(l) ||
     /^(修課成績|成績)\s*[:：]/.test(l);
   while (lines.length && isJunk(lines[0])) lines.shift();
   while (lines.length && isJunk(lines[lines.length - 1])) lines.pop();
+  if (lines.length) lines[0] = lines[0].replace(/^心得\s*[:：]\s*/, "");
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 8000);
 }
 
@@ -266,7 +316,7 @@ export function parseManualImport(raw: string): ImportCandidate[] {
     const afterHeader = text.slice(headerStart);
     const nl = afterHeader.indexOf("\n");
     return [{
-      ...rest, sweet: null, cool: null, push: null,
+      ...rest, sweet: null, cool: null, push: null, content: null,
       text: nl >= 0 ? cleanBodyText(afterHeader.slice(nl + 1)) : "",
       confidence: 0.2, warnings: ["未辨識到任何分數，請手動填寫或確認格式"],
     }];
@@ -287,7 +337,7 @@ export function parseManualImport(raw: string): ImportCandidate[] {
     const { headerStart: _hs, ...guess } = bounds[i].guess;
     const bodyEnd = i + 1 < bounds.length ? bounds[i + 1].headerAbs : text.length;
     const bodyText = cleanBodyText(text.slice(end, Math.max(end, bodyEnd)));
-    const scores: Record<ScoreField, number | null> = { sweet: null, cool: null, push: null };
+    const scores: Record<ScoreField, number | null> = { sweet: null, cool: null, push: null, content: null };
     for (const h of cluster) scores[h.field] = h.value;
 
     // 「課名 老師」寫法被猜反時修正：課名含「老師」而老師欄沒有 → 互換
@@ -299,9 +349,12 @@ export function parseManualImport(raw: string): ImportCandidate[] {
     const warnings: string[] = [];
     if (!guess.courseName) warnings.push("課名不明，請手動填寫並選擇對應課程");
     if (!guess.teacher) warnings.push("未辨識到老師，請確認");
+    else if (/^[\u4e00-\u9fff](、[\u4e00-\u9fff])*$/.test(guess.teacher)) {
+      warnings.push("文章只寫老師姓氏，請確認對應課程的老師全名");
+    }
     const missing = (["sweet", "cool", "push"] as ScoreField[])
       .filter((f) => scores[f] == null)
-      .map((f) => ({ sweet: "甜", cool: "涼", push: "推" }[f]));
+      .map((f) => ({ sweet: "甜", cool: "涼", push: "推", content: "料" }[f]));
     if (missing.length) warnings.push(`缺${missing.join("、")}分數`);
 
     const filled = 3 - missing.length;
@@ -334,16 +387,24 @@ function teacherSimilarity(a: string, b: string): number {
   const pa = a.split(/[,、]/).map((t) => t.trim()).filter(Boolean);
   const pb = b.split(/[,、]/).map((t) => t.trim()).filter(Boolean);
   if (!pa.length || !pb.length) return 0;
-  const best = pa.map((x) => Math.max(...pb.map((y) => similarity(x, y))));
+  const best = pa.map((x) => Math.max(...pb.map((y) => {
+    // 文章只寫姓氏（如「蔡」）時，姓氏相符給 0.9（不給滿分，同姓多人靠學期與人工確認區分）
+    if (x.length === 1 && y.startsWith(x)) return 0.9;
+    return similarity(x, y);
+  })));
   return best.reduce((sum, v) => sum + v, 0) / best.length;
 }
 
+const isSurnameOnly = (teacher: string) =>
+  /^[\u4e00-\u9fff](、[\u4e00-\u9fff])*$/.test(teacher.trim());
+
 /** 依課名+老師在目錄中找候選課程；分數不夠高時不自動配對，避免亂配。 */
 export function matchCourses(
-  candidate: Pick<ImportCandidate, "courseName" | "teacher">,
+  candidate: Pick<ImportCandidate, "courseName" | "teacher" | "semester">,
   courses: Course[],
   limit = 5
 ): CourseMatch[] {
+  const surnameOnly = !!candidate.teacher && isSurnameOnly(candidate.teacher);
   const scored = courses.map((course) => {
     const nameScore = Math.max(
       similarity(candidate.courseName, course.nameZh),
@@ -355,12 +416,20 @@ export function matchCourses(
       similarity(candidate.teacher, course.nameZh) * 0.9,
       similarity(candidate.courseName, course.teacher) * 0.5
     );
-    const score = Math.max(nameScore * 0.75 + teacherScore * 0.25, swapped);
-    const reason =
+    const offeredInSemester = !!candidate.semester &&
+      (course.semesters?.includes(candidate.semester) ?? false);
+    const score = Math.min(1, Math.max(
+      nameScore * 0.7 + teacherScore * 0.25 + (offeredInSemester ? 0.05 : 0),
+      swapped
+    ));
+    const baseReason =
       nameScore >= 0.99 && teacherScore >= 0.99 ? "課名與老師完全符合"
+      : nameScore >= 0.85 && surnameOnly && teacherScore >= 0.85
+        ? "課名符合、老師姓氏符合（文章只寫姓氏）"
       : nameScore >= 0.85 ? "課名高度相符"
       : teacherScore >= 0.99 ? "老師符合、課名部分相符"
       : "部分相符，請人工確認";
+    const reason = offeredInSemester ? `${baseReason}、${candidate.semester} 有開課` : baseReason;
     return { course, score, nameScore, teacherScore, reason };
   });
   return scored
@@ -377,7 +446,8 @@ export function autoMatch(matches: CourseMatch[], candidateTeacher = ""): Course
   const [top] = matches;
   if (!top || top.score < 0.8 || top.nameScore < 0.85) return null;
   if (candidateTeacher && top.teacherScore < 0.85) return null;
-  const tied = matches.filter((m) => top.score - m.score < 0.08);
+  // 學期有開課的加分（0.05）是有效區分，只把幾乎同分者視為平手
+  const tied = matches.filter((m) => top.score - m.score < 0.02);
   if (tied.length > 1) {
     const sameCourse = tied.every(
       (m) => m.course.nameZh === top.course.nameZh && m.course.teacher === top.course.teacher

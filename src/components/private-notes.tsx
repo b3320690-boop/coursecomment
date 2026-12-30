@@ -41,15 +41,15 @@ export default function PrivateNotes({
   const [addSearch, setAddSearch] = useState("");
   const [addCourseId, setAddCourseId] = useState<string | null>(null);
   const [addText, setAddText] = useState("");
-  const [addScores, setAddScores] = useState<{ sweet: number | null; cool: number | null; push: number | null }>(
-    { sweet: null, cool: null, push: null }
+  const [addScores, setAddScores] = useState<{ sweet: number | null; cool: number | null; content: number | null; push: number | null }>(
+    { sweet: null, cool: null, content: null, push: null }
   );
   const [addSourceUrl, setAddSourceUrl] = useState("");
   // 編輯中
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
-  const [editScores, setEditScores] = useState<{ sweet: number | null; cool: number | null; push: number | null }>(
-    { sweet: null, cool: null, push: null }
+  const [editScores, setEditScores] = useState<{ sweet: number | null; cool: number | null; content: number | null; push: number | null }>(
+    { sweet: null, cool: null, content: null, push: null }
   );
   const [reassignSearch, setReassignSearch] = useState("");
 
@@ -93,7 +93,7 @@ export default function PrivateNotes({
         sourceUrl: addSourceUrl.trim() || undefined, sourceLabel: "手動筆記", createdBy,
       });
       setAddText(""); setAddSourceUrl("");
-      setAddScores({ sweet: null, cool: null, push: null });
+      setAddScores({ sweet: null, cool: null, content: null, push: null });
       setMessage("已新增一筆私人筆記。");
       setSelectedKey(course.id);
       await reload();
@@ -145,9 +145,9 @@ export default function PrivateNotes({
           </p>
         ))}
         <div className="grid2">
-          {(["sweet", "cool", "push"] as const).map((f) => (
+          {(["sweet", "cool", "content", "push"] as const).map((f) => (
             <div key={f}>
-              <label>{{ sweet: "甜（選填）", cool: "涼（選填）", push: "推（選填）" }[f]}</label>
+              <label>{{ sweet: "甜（選填）", cool: "涼（選填）", content: "料（選填）", push: "推（選填）" }[f]}</label>
               <input inputMode="decimal" value={addScores[f] ?? ""}
                 onChange={(e) => setAddScores({ ...addScores, [f]: parseScoreInput(e.target.value) })} />
             </div>
@@ -198,7 +198,7 @@ export default function PrivateNotes({
               {selected.notes.map((n) => (
                 <div key={n.id} className="card">
                   <div className="small muted">
-                    甜 {fmtScore(n.sweet)}・涼 {fmtScore(n.cool)}・推 {fmtScore(n.push)}
+                    甜 {fmtScore(n.sweet)}・涼 {fmtScore(n.cool)}・料 {fmtScore(n.content ?? null)}・推 {fmtScore(n.push)}
                     {n.semester ? `・${n.semester}` : ""}・{fmtDate(n.createdAt)}
                     ・來源：{n.sourceLabel}
                     {n.sourceUrl && (
@@ -208,9 +208,9 @@ export default function PrivateNotes({
                   {editingId === n.id ? (
                     <div>
                       <div className="grid2">
-                        {(["sweet", "cool", "push"] as const).map((f) => (
+                        {(["sweet", "cool", "content", "push"] as const).map((f) => (
                           <div key={f}>
-                            <label>{{ sweet: "甜", cool: "涼", push: "推" }[f]}</label>
+                            <label>{{ sweet: "甜", cool: "涼", content: "料", push: "推" }[f]}</label>
                             <input inputMode="decimal" value={editScores[f] ?? ""}
                               onChange={(e) => setEditScores({ ...editScores, [f]: parseScoreInput(e.target.value) })} />
                           </div>
@@ -229,7 +229,7 @@ export default function PrivateNotes({
                         <button className="btn secondary" disabled={!canEdit}
                           onClick={() => {
                             setEditingId(n.id); setEditText(n.text);
-                            setEditScores({ sweet: n.sweet, cool: n.cool, push: n.push });
+                            setEditScores({ sweet: n.sweet, cool: n.cool, content: n.content ?? null, push: n.push });
                           }}>
                           編輯
                         </button>
