@@ -6,7 +6,8 @@ import type { Course, ExternalScore } from "./types";
  * 以及每門課的評價內文段落。
  * 分數存入公開的 externalScores（只存分數與來源連結）；
  * 評價內文只存入管理員私人集合 privateNotes，前台不顯示、一般使用者讀不到。
- * 外部參考分數與站內評價分開，不計入站內平均與排行榜；「料」留空。
+ * 外部參考分數與站內評價合併計算平均與排行榜（標示來源組成）；
+ * 「內容/料」分數也存公開 externalScores 計入料平均。
  * 本模組為純函式（無瀏覽器/Firebase 相依），可直接以 node 測試。
  */
 
@@ -16,7 +17,7 @@ export interface ImportCandidate {
   sweet: number | null;
   cool: number | null;
   push: number | null;
-  /** 「內容/料」分數：只存管理員私人筆記，不進公開 externalScores */
+  /** 「內容/料」分數：存公開 externalScores 計入料平均，私人筆記也留一份 */
   content: number | null;
   /** 文章標題行寫的修課學期（如 111-2 → "1112"）；沒寫為 undefined */
   semester?: string;
@@ -45,7 +46,7 @@ const LABELS: { field: ScoreField; pattern: string }[] = [
   { field: "cool", pattern: "涼度|輕鬆度|涼" },
   // 「推薦程度：5/5」「推薦：4分」「推：4.5」都要能抓
   { field: "push", pattern: "推薦程度|推薦指數|推薦分數|推薦度|推薦|總評|整體評價|整體|推" },
-  // 「內容：5/5」對應站內的「料」；只存私人筆記
+  // 「內容：5/5」對應站內的「料」
   { field: "content", pattern: "內容|料度|料" },
 ];
 
@@ -602,6 +603,7 @@ export function aggregateExternalScores(list: ExternalScore[]) {
     sweet: avg((s) => s.sweet),
     cool: avg((s) => s.cool),
     push: avg((s) => s.push),
+    content: avg((s) => s.content ?? null),
     sources: active
       .filter((s) => s.sourceUrl)
       .map((s) => ({ url: s.sourceUrl as string, label: s.sourceLabel })),

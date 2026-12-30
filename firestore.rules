@@ -54,10 +54,11 @@ service cloud.firestore {
         || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
     }
 
-    // 外部參考分數（管理員手動匯入）：只存課程對應與甜/涼/推、來源連結，
-    // 不存文章全文或作者身分；不計入站內平均與排行榜。
+    // 外部參考分數（管理員手動匯入）：只存課程對應與甜/涼/料/推、來源連結，
+    // 不存文章全文或作者身分；與站內評價合併計算平均與排行榜。
     function validExternalScore(d) {
       return validScore(d.sweet) && validScore(d.cool) && validScore(d.push)
+        && validScore(d.get('content', null))
         && d.status in ['active', 'hidden', 'pending']
         && d.courseName is string && d.sourceLabel is string
         && !('text' in d) && !('author' in d) && !('nickname' in d);

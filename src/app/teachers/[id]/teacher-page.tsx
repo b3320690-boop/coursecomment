@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useAppData, toggleFav } from "@/lib/store";
-import { aggregate, fmt } from "@/lib/aggregate";
+import { aggregate, countLabel, fmt } from "@/lib/aggregate";
 import { CourseCard, ScoreBadges } from "@/components/ui";
 import { usePathParam } from "@/lib/routeParam";
 
@@ -10,7 +10,9 @@ export default function TeacherPage() {
   const data = useAppData();
   const courses = data.courses.filter((c) => c.teacher === teacher);
   const reviews = data.reviews.filter((r) => r.teacher === teacher);
-  const a = aggregate(reviews); // 老師綜合分：所有評價推分直接平均
+  const courseIds = new Set(courses.map((c) => c.id));
+  const external = data.externalScores.filter((s) => s.courseId != null && courseIds.has(s.courseId));
+  const a = aggregate(reviews, external); // 老師綜合分：所有課程所有筆（站內+外部參考）推分直接平均
 
   if (data.loading) return <p className="muted">載入中…</p>;
   return (
@@ -19,7 +21,7 @@ export default function TeacherPage() {
       <div className="card row between">
         <div>
           <ScoreBadges a={a} />
-          <div className="muted small" style={{ marginTop: 6 }}>共 {a.count} 則評價・{courses.length} 門課</div>
+          <div className="muted small" style={{ marginTop: 6 }}>{countLabel(a)}・{courses.length} 門課</div>
         </div>
         <div className="push-score">
           <div className="push-num">{fmt(a.push)}</div>
@@ -31,7 +33,7 @@ export default function TeacherPage() {
       <div className="card-grid">
       {courses.map((c) => (
         <CourseCard key={c.id} course={c}
-          a={aggregate(data.reviews.filter((r) => r.courseId === c.id))} ext={data.externalByCourse.get(c.id)}
+          a={aggregate(data.reviews.filter((r) => r.courseId === c.id), data.externalByCourse.get(c.id) ?? [])}
           fav={data.favs.has(c.id)} onFav={() => { toggleFav(c.id); data.refresh(); }} />
       ))}
       </div>

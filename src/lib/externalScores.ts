@@ -6,8 +6,8 @@ import { ensureCourseAliases, resolveCourseId, courseIdVariants } from "./catalo
 
 /**
  * 外部參考分數資料層（管理員手動匯入）。
- * 只存課程對應、甜/涼/推、學期、來源連結與標籤、狀態；
- * 絕不存文章全文或作者身分。不計入站內平均與排行榜。
+ * 只存課程對應、甜/涼/料/推、學期、來源連結與標籤、狀態；
+ * 絕不存文章全文或作者身分。與站內評價合併計算平均與排行榜。
  * Firestore: externalScores 集合；未設定 Firebase 時用 localStorage 示範。
  */
 const LS_KEY = "hkt-external-scores-v1";
@@ -34,8 +34,8 @@ export async function loadExternalScores(): Promise<ExternalScore[]> {
   return norm(snap.docs.map((d) => ({ ...(d.data() as ExternalScore), id: d.id })));
 }
 
-/** 前台卡片：讀全部 active 外部參考分數（供首頁/搜尋/收藏/老師頁卡片標示）。
- * 與站內評價分開顯示，不計入平均與排行榜。courseId 已解析為合併後 id。 */
+/** 前台：讀全部 active 外部參考分數，與站內評價合併計算平均與排行榜。
+ * courseId 已解析為合併後 id。 */
 export async function loadActiveExternalScores(): Promise<ExternalScore[]> {
   await ensureCourseAliases();
   const norm = (list: ExternalScore[]) =>

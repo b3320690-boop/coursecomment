@@ -1,15 +1,12 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import type { Course, Review } from "./types";
+import type { Course, ExternalScore, Review } from "./types";
 import { SAMPLE_COURSES, SAMPLE_REVIEWS } from "./seed";
 import { getDb, firebaseEnabled } from "./firebase";
 import { REPORT_HIDE_THRESHOLD } from "./types";
 import { checkClientRateLimit } from "./ratelimit";
 import { setCourseAliases, resolveCourseId, ensureCourseAliases, type CourseAliases } from "./catalogAliases";
 import { loadActiveExternalScores } from "./externalScores";
-import { aggregateExternalScores } from "./manualImport";
-
-export type ExternalAggregate = ReturnType<typeof aggregateExternalScores>;
 
 const LS = { reviews: "hkt-reviews-v1", device: "hkt-device", likes: "hkt-likes", favs: "hkt-favs", reports: "hkt-reports" };
 const read = <T,>(k: string, fallback: T): T => {
@@ -33,8 +30,10 @@ export interface AppData {
   loading: boolean;
   catalogSource: "api" | "sample";
   aliases: CourseAliases;
-  /** 外部參考分數（匯入）依課程彙總，與站內評價分開、不計入平均與排行榜 */
-  externalByCourse: Map<string, ExternalAggregate>;
+  /** active 外部參考分數（匯入），與站內評價合併計算平均與排行榜 */
+  externalScores: ExternalScore[];
+  /** active 外部參考分數依課程分組（courseId 已解析為合併後 id） */
+  externalByCourse: Map<string, ExternalScore[]>;
   /** 外部參考分數載入失敗訊息（null = 正常）；首頁會顯示提示，不靜默空白 */
   externalError: string | null;
   resolveCourseId: (id: string | null | undefined) => string | null;
@@ -51,7 +50,8 @@ export function useAppData(): AppData {
   const [loading, setLoading] = useState(true);
   const [catalogSource, setCatalogSource] = useState<"api" | "sample">("sample");
   const [aliases, setAliases] = useState<CourseAliases>({});
-  const [externalByCourse, setExternalByCourse] = useState<Map<string, ExternalAggregate>>(new Map());
+  const [externalScores, setExternalScores] = useState<ExternalScore[]>([]);
+  const [externalByCourse, setExternalByCourse] = useState<Map<string, ExternalScore[]>>(new Map());
   const [externalError, setExternalError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
 
@@ -93,15 +93,16 @@ export function useAppData(): AppData {
       } else {
         setReviews(read<Review[]>(LS.reviews, SAMPLE_REVIEWS).map((r) => ({ ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId })));
       }
-      // 外部參考分數：卡片與課程頁標示用；讀取失敗不擋主畫面
+      // 外部參考分數：與站內評價合併計算平均與排行榜；讀取失敗不擋主畫面
       try {
         const ext = await loadActiveExternalScores();
-        const grouped = new Map<string, typeof ext>();
+        const grouped = new Map<string, ExternalScore[]>();
         for (const s of ext) {
           if (!s.courseId) continue;
           grouped.set(s.courseId, [...(grouped.get(s.courseId) ?? []), s]);
         }
-        setExternalByCourse(new Map([...grouped].map(([id, list]) => [id, aggregateExternalScores(list)])));
+        setExternalScores(ext);
+        setExternalByCourse(grouped);
         setExternalError(null);
       } catch (e) {
         // 不靜默空白：console 留紀錄，首頁顯示可見提示
@@ -112,7 +113,7 @@ export function useAppData(): AppData {
     })();
   }, [tick]);
 
-  return { courses, reviews, likes, favs, reports, device, loading, catalogSource, aliases, externalByCourse, externalError, resolveCourseId, refresh: useCallback(() => setTick((t) => t + 1), []) };
+  return { courses, reviews, likes, favs, reports, device, loading, catalogSource, aliases, externalScores, externalByCourse, externalError, resolveCourseId, refresh: useCallback(() => setTick((t) => t + 1), []) };
 }
 
 function saveLocalReviews(reviews: Review[]) { write(LS.reviews, reviews); }

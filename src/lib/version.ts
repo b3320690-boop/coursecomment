@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.1.3";
+export const APP_VERSION = "1.2.0";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,16 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.2.0",
+    date: "2026-12-30",
+    title: "外部參考分數納入平均與排行榜",
+    items: [
+      "站內評價還不多，管理員匯入的外部參考分數改為與站內評價合併計算：課程甜／涼／料／推平均、老師綜合分、首頁熱門、搜尋排序與課程／老師排行榜都一起算（排行榜至少 3 筆，合併筆數）。",
+      "來源保持透明：卡片、課程頁與排行榜會標示「共 N 筆（站內 X・外部參考 Y）」，課程頁保留外部參考明細與來源連結。",
+      "匯入的「內容／料」分數也會記錄並計入料平均（之前匯入的沒有料分數，料平均只算有資料的筆數）。",
+    ],
+  },
   {
     version: "1.1.3",
     date: "2026-12-30",

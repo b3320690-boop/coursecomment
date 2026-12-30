@@ -81,7 +81,7 @@ const DraftCard = memo(function DraftCard({
       <div className="grid2">
         {(["sweet", "cool", "content", "push"] as const).map((f) => (
           <div key={f}>
-            <label>{{ sweet: "甜", cool: "涼", content: "料（內容，只存私人整理）", push: "推" }[f]}</label>
+            <label>{{ sweet: "甜", cool: "涼", content: "料（內容）", push: "推" }[f]}</label>
             <input inputMode="decimal" value={d[f] ?? ""}
               onChange={(e) => onUpdate(index, { [f]: parseScoreInput(e.target.value) })} />
           </div>
@@ -142,7 +142,7 @@ const ExistingList = memo(function ExistingList({
       {existing.map((s) => (
         <div key={s.id} className="card">
           <b>{s.courseName}</b>
-          <span className="muted">・{s.teacher}・甜 {fmtScore(s.sweet)} 涼 {fmtScore(s.cool)} 推 {fmtScore(s.push)}
+          <span className="muted">・{s.teacher}・甜 {fmtScore(s.sweet)} 涼 {fmtScore(s.cool)} 料 {fmtScore(s.content ?? null)} 推 {fmtScore(s.push)}
             ・{s.status === "active" ? "顯示中" : s.status === "hidden" ? "已隱藏" : "待對應"}
             {s.semester ? `・${s.semester}` : ""}</span>
           <p className="small muted">
@@ -179,9 +179,9 @@ const ExistingList = memo(function ExistingList({
 
 /**
  * 管理後台手動匯入：
- * 管理員貼上文章文字 → 系統截取課程、甜/涼/推與每門課評價內文 → 預覽修正 → 儲存。
- * 分數存 externalScores 顯示在課程頁；評價內文只存 privateNotes 私人整理，前台不顯示。
- * 外部參考分數與站內評價分開，不計入站內平均與排行榜。
+ * 管理員貼上文章文字 → 系統截取課程、甜/涼/料/推與每門課評價內文 → 預覽修正 → 儲存。
+ * 分數存 externalScores，與站內評價合併計算平均與排行榜（標示來源組成）；
+ * 評價內文只存 privateNotes 私人整理，前台不顯示。
  */
 export default function ManualImport({
   courses, canEdit, createdBy,
@@ -274,14 +274,14 @@ export default function ManualImport({
     setBusy(true);
     try {
       const result = await saveExternalScores(valid
-        .filter((d) => d.sweet != null || d.cool != null || d.push != null)
+        .filter((d) => d.sweet != null || d.cool != null || d.push != null || d.content != null)
         .map((d) => {
         const course = d.courseId ? courseIndex.byId.get(d.courseId) : undefined;
         return {
           courseId: d.courseId,
           courseName: course?.nameZh ?? d.courseName.trim(),
           teacher: course?.teacher ?? d.teacher.trim(),
-          sweet: d.sweet, cool: d.cool, push: d.push,
+          sweet: d.sweet, cool: d.cool, push: d.push, content: d.content,
           semester: d.semester || semester.trim() || undefined,
           sourceUrl: sourceUrl.trim() || undefined,
           sourceLabel: sourceLabel.trim() || "外部來源",
@@ -323,8 +323,8 @@ export default function ManualImport({
       <h2>手動匯入外部分數</h2>
       <p className="small muted">
         貼上文章文字，系統截取課程、甜／涼／推分數與每門課的評價內文供你確認。
-        分數會以「外部參考分數」顯示在課程頁；<b>評價內文只存進後台「評價整理」私人筆記，
-        前台不顯示、一般使用者看不到</b>。外部參考分數不計入站內平均與排行榜；「內容/料」分數只存私人整理，不公開。
+        分數（含甜／涼／料／推）會以「外部參考分數」公開，並與站內評價合併計算平均與排行榜（標示來源組成）；
+        <b>評價內文只存進後台「評價整理」私人筆記，前台不顯示、一般使用者看不到</b>。
       </p>
       <label>文章文字（分數公開顯示，評價內文只存後台私人整理）</label>
       <textarea rows={8} value={text} onChange={(e) => setText(e.target.value)}

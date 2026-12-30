@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAppData, toggleFav, toggleLike, reportReview } from "@/lib/store";
-import { aggregate, fmt } from "@/lib/aggregate";
+import { aggregate, countLabel, fmt } from "@/lib/aggregate";
 import { ReviewCard, ScoreBadges, showToast } from "@/components/ui";
 import type { ExternalScore } from "@/lib/types";
 import { loadExternalScoresForCourse } from "@/lib/externalScores";
@@ -21,12 +21,13 @@ export default function CoursePage() {
   const reviews = data.reviews
     .filter((r) => r.courseId === courseId && r.status === "published")
     .sort((a, b) => b.createdAt - a.createdAt);
-  const a = aggregate(reviews);
   const [external, setExternal] = useState<ExternalScore[]>([]);
   useEffect(() => {
     loadExternalScoresForCourse(courseId).then(setExternal).catch(() => setExternal([]));
   }, [courseId]);
   const ext = aggregateExternalScores(external);
+  // 主分數為合併平均：站內評價 + 外部參考（明細與來源在下方區塊）
+  const a = aggregate(reviews, external);
 
   if (data.loading) return <p className="muted">載入中…</p>;
   if (!course) return <p>找不到這門課。<Link href="/courses">回進階搜尋</Link></p>;
@@ -43,9 +44,9 @@ export default function CoursePage() {
       <div className="card row between">
         <div>
           <ScoreBadges a={a} />
-          <div className="muted small" style={{ marginTop: 6 }}>{a.count} 則評價</div>
-          {a.count === 0 && ext.count > 0 && (
-            <div className="small" style={{ marginTop: 6 }}>站內尚無評價；下方有外部參考分數（推 {fmt(ext.push)}）</div>
+          <div className="muted small" style={{ marginTop: 6 }}>{countLabel(a)}</div>
+          {a.siteCount === 0 && ext.count > 0 && (
+            <div className="small" style={{ marginTop: 6 }}>目前分數來自外部參考，站內尚無評價，來當第一個評分的人。</div>
           )}
         </div>
         <div className="push-score">
@@ -70,13 +71,13 @@ export default function CoursePage() {
       {ext.count > 0 && (
         <div className="card">
           <b>外部參考分數</b>
-          <span className="muted small">（管理員手動匯入，{ext.count} 筆；不計入上方站內評價平均）</span>
+          <span className="muted small">（管理員手動匯入，{ext.count} 筆；已計入上方合併平均）</span>
           <p style={{ margin: "8px 0" }}>
             <span className="badges">
               <span className="badge">甜 {fmt(ext.sweet)}</span>
               <span className="badge">涼 {fmt(ext.cool)}</span>
+              <span className="badge">料 {fmt(ext.content)}</span>
               <span className="badge">推 {fmt(ext.push)}</span>
-              <span className="badge">料 —</span>
             </span>
           </p>
           {ext.sources.map((src, i) => (

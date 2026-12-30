@@ -10,30 +10,23 @@ export default function Home() {
   const [q, setQ] = useState("");
   const byCourse = useMemo(() => {
     const m = new Map<string, ReturnType<typeof aggregate>>();
-    for (const c of data.courses) m.set(c.id, aggregate(data.reviews.filter((r) => r.courseId === c.id)));
+    for (const c of data.courses) m.set(c.id, aggregate(
+      data.reviews.filter((r) => r.courseId === c.id),
+      data.externalByCourse.get(c.id) ?? [],
+    ));
     return m;
-  }, [data.courses, data.reviews]);
+  }, [data.courses, data.reviews, data.externalByCourse]);
 
   const results = q.trim()
     ? data.courses.filter((c) => (c.nameZh + c.teacher + c.dept).includes(q.trim())).slice(0, 20)
     : [];
-  // 免費版即時計算：熱門課程與最新心得直接由 reviews 算（無快照）
+  // 免費版即時計算：熱門課程由站內評價 + 外部參考合併筆數/分數算（無快照）
   const hot = [...data.courses]
     .filter((c) => (byCourse.get(c.id)?.count ?? 0) > 0)
-    .sort((a, b) => hotScore(byCourse.get(b.id)!, data.favs.has(b.id) ? 1 : 0) - hotScore(byCourse.get(a.id)!, data.favs.has(a.id) ? 1 : 0))
-    .slice(0, 3);
-  const hotAgg = (id: string) => byCourse.get(id)!;
-  // 外部參考熱門：匯入分數的課程依筆數、推分排序，與站內熱門分開呈現、不混算平均。
-  // 已在站內熱門出現的課程不重複列。
-  const hotIds = new Set(hot.map((c) => c.id));
-  const externalHot = data.courses
-    .filter((c) => !hotIds.has(c.id) && (data.externalByCourse.get(c.id)?.count ?? 0) > 0)
-    .sort((a, b) => {
-      const ea = data.externalByCourse.get(a.id)!;
-      const eb = data.externalByCourse.get(b.id)!;
-      return eb.count - ea.count || (eb.push ?? -1) - (ea.push ?? -1);
-    })
+    .sort((a, b) => hotScore(byCourse.get(b.id)!, data.favs.has(b.id) ? 1 : 0) - hotScore(byCourse.get(a.id)!, data.favs.has(a.id) ? 1 : 0)
+      || (byCourse.get(b.id)!.push ?? -1) - (byCourse.get(a.id)!.push ?? -1))
     .slice(0, 12);
+  const hotAgg = (id: string) => byCourse.get(id)!;
   const latest = data.reviews
     .filter((r) => r.status === "published")
     .sort((a, b) => Number(Boolean(b.text)) - Number(Boolean(a.text)) || b.createdAt - a.createdAt)
@@ -56,29 +49,19 @@ export default function Home() {
           {results.length === 0 && <p className="muted">找不到符合的課程。</p>}
           <div className="card-grid">
           {results.map((c) => (
-            <CourseCard key={c.id} course={c} a={byCourse.get(c.id)!} ext={data.externalByCourse.get(c.id)} fav={data.favs.has(c.id)}
+            <CourseCard key={c.id} course={c} a={byCourse.get(c.id)!} fav={data.favs.has(c.id)}
               onFav={() => { toggleFav(c.id); data.refresh(); }} />
           ))}
           </div>
         </>
       )}
       <h2>熱門課程</h2>
-      {!data.loading && hot.length === 0 && <p className="muted">站內還沒有評價，來當第一個評分的人。</p>}
+      <p className="small muted">平均分合併站內評價與管理員匯入的外部參考分數（只存分數與來源連結），卡片會標示筆數組成。</p>
+      {data.externalError && <p className="demo-tag">{data.externalError}</p>}
+      {!data.loading && hot.length === 0 && <p className="muted">還沒有評價，來當第一個評分的人。</p>}
       <div className="card-grid">
       {hot.map((c) => (
-        <CourseCard key={c.id} course={c} a={hotAgg(c.id)} ext={data.externalByCourse.get(c.id)} fav={data.favs.has(c.id)}
-          onFav={() => { toggleFav(c.id); data.refresh(); }} />
-      ))}
-      </div>
-      <h2>外部參考熱門</h2>
-      <p className="small muted">管理員匯入的外部參考分數（只存分數與來源連結），與站內評價分開計算，不計入平均與排行榜。</p>
-      {data.externalError && <p className="demo-tag">{data.externalError}</p>}
-      {!data.loading && !data.externalError && externalHot.length === 0 && (
-        <p className="muted">目前還沒有外部參考分數。</p>
-      )}
-      <div className="card-grid">
-      {externalHot.map((c) => (
-        <CourseCard key={c.id} course={c} a={byCourse.get(c.id)!} ext={data.externalByCourse.get(c.id)} fav={data.favs.has(c.id)}
+        <CourseCard key={c.id} course={c} a={hotAgg(c.id)} fav={data.favs.has(c.id)}
           onFav={() => { toggleFav(c.id); data.refresh(); }} />
       ))}
       </div>

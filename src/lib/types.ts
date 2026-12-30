@@ -57,7 +57,9 @@ export interface Review {
 }
 
 export interface Aggregate {
-  count: number;
+  count: number; // 合併筆數（站內 published 評價 + active 外部參考）
+  siteCount: number; // 站內評價筆數
+  externalCount: number; // 外部參考筆數
   push: number | null;
   sweet: number | null;
   easy: number | null;
@@ -89,8 +91,8 @@ export interface AggregateRow extends Aggregate {
 }
 /**
  * 外部參考分數（管理員手動匯入）：只保存課程對應與分數、來源連結，
- * 絕不保存文章全文或作者身分；與站內評價分開，不計入站內平均與排行榜。
- * 「料」在外部來源通常沒有，固定不存（顯示時留空）。
+ * 絕不保存文章全文或作者身分。與站內評價合併計算平均與排行榜，
+ * 顯示時標示筆數組成（站內／外部參考）與來源連結。
  */
 export type ExternalScoreStatus = "active" | "hidden" | "pending";
 export interface ExternalScore {
@@ -101,6 +103,7 @@ export interface ExternalScore {
   sweet: number | null;
   cool: number | null;
   push: number | null;
+  content?: number | null; // 「內容/料」分數（只是分數，公開儲存並計入料平均；舊資料可能沒有）
   semester?: string;
   sourceUrl?: string;
   sourceLabel: string; // 例如 Dcard
@@ -123,7 +126,7 @@ export interface PrivateNote {
   sweet: number | null;
   cool: number | null;
   push: number | null;
-  content?: number | null; // 「內容/料」分數，只存私人筆記，不進公開 externalScores
+  content?: number | null; // 「內容/料」分數（私人筆記副本；公開分數另存 externalScores.content）
   text: string; // 評價內文（私人整理用）
   semester?: string;
   sourceUrl?: string;

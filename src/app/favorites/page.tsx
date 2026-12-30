@@ -13,7 +13,7 @@ export default function Favorites() {
       {list.length === 0 && <p className="muted">還沒有收藏的課程，在課程卡片按 ☆ 即可收藏。</p>}
       <div className="card-grid">
       {list.map((c) => (
-        <CourseCard key={c.id} course={c} a={aggregate(data.reviews.filter((r) => r.courseId === c.id))} ext={data.externalByCourse.get(c.id)}
+        <CourseCard key={c.id} course={c} a={aggregate(data.reviews.filter((r) => r.courseId === c.id), data.externalByCourse.get(c.id) ?? [])}
           fav onFav={() => { toggleFav(c.id); data.refresh(); }} />
       ))}
       </div>
