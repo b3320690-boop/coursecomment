@@ -35,6 +35,8 @@ export interface AppData {
   aliases: CourseAliases;
   /** 外部參考分數（匯入）依課程彙總，與站內評價分開、不計入平均與排行榜 */
   externalByCourse: Map<string, ExternalAggregate>;
+  /** 外部參考分數載入失敗訊息（null = 正常）；首頁會顯示提示，不靜默空白 */
+  externalError: string | null;
   resolveCourseId: (id: string | null | undefined) => string | null;
   refresh: () => void;
 }
@@ -50,6 +52,7 @@ export function useAppData(): AppData {
   const [catalogSource, setCatalogSource] = useState<"api" | "sample">("sample");
   const [aliases, setAliases] = useState<CourseAliases>({});
   const [externalByCourse, setExternalByCourse] = useState<Map<string, ExternalAggregate>>(new Map());
+  const [externalError, setExternalError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -99,12 +102,17 @@ export function useAppData(): AppData {
           grouped.set(s.courseId, [...(grouped.get(s.courseId) ?? []), s]);
         }
         setExternalByCourse(new Map([...grouped].map(([id, list]) => [id, aggregateExternalScores(list)])));
-      } catch { /* 外部參考讀不到時卡片就不標示 */ }
+        setExternalError(null);
+      } catch (e) {
+        // 不靜默空白：console 留紀錄，首頁顯示可見提示
+        console.error("外部參考分數載入失敗", e);
+        setExternalError("外部參考分數暫時載入失敗，請重新整理再試。");
+      }
       setLoading(false);
     })();
   }, [tick]);
 
-  return { courses, reviews, likes, favs, reports, device, loading, catalogSource, aliases, externalByCourse, resolveCourseId, refresh: useCallback(() => setTick((t) => t + 1), []) };
+  return { courses, reviews, likes, favs, reports, device, loading, catalogSource, aliases, externalByCourse, externalError, resolveCourseId, refresh: useCallback(() => setTick((t) => t + 1), []) };
 }
 
 function saveLocalReviews(reviews: Review[]) { write(LS.reviews, reviews); }

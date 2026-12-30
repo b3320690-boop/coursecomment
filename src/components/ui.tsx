@@ -71,22 +71,37 @@ export function ScoreBadges({ a }: { a: Aggregate }) {
 }
 
 export function CourseCard({ course, a, ext, fav, onFav }: { course: Course; a: Aggregate; ext?: ExternalAggregate; fav: boolean; onFav: () => void }) {
+  // 站內尚無評價但有匯入的外部參考分數時，大數字改顯示外部參考推分並明確標示，
+  // 避免卡片只剩「—」讓人以為匯入沒生效；兩者仍分開、不混算。
+  const extOnly = a.count === 0 && ext != null && ext.count > 0;
   return (
     <div className="card course-card">
       <a href={`/courses/${encodeURIComponent(course.id)}/`} className="course-main">
         <div className="course-name">{course.nameZh}</div>
         <div className="muted">{course.teacher}・{course.dept}{course.semester ? `・最近開課 ${course.semester}` : ""}</div>
-        <ScoreBadges a={a} />
-        <span className="muted small">{a.count} 則評價</span>
-        {ext && ext.count > 0 && (
-          <span className="badge" style={{ display: "block", marginTop: 6, width: "fit-content" }}>
-            外部參考 推 {fmt(ext.push)}・甜 {fmt(ext.sweet)}・涼 {fmt(ext.cool)}（{ext.count} 筆）
-          </span>
+        {extOnly ? (
+          <>
+            <span className="badges">
+              <span className="badge" style={{ color: SCORE_META.sweet.color, borderColor: SCORE_META.sweet.color }}>甜 {fmt(ext.sweet)}</span>
+              <span className="badge" style={{ color: SCORE_META.easy.color, borderColor: SCORE_META.easy.color }}>涼 {fmt(ext.cool)}</span>
+            </span>
+            <span className="muted small">站內尚無評價・外部參考 {ext.count} 筆</span>
+          </>
+        ) : (
+          <>
+            <ScoreBadges a={a} />
+            <span className="muted small">{a.count} 則評價</span>
+            {ext && ext.count > 0 && (
+              <span className="badge" style={{ display: "block", marginTop: 6, width: "fit-content" }}>
+                外部參考 推 {fmt(ext.push)}・甜 {fmt(ext.sweet)}・涼 {fmt(ext.cool)}（{ext.count} 筆）
+              </span>
+            )}
+          </>
         )}
       </a>
       <div className="push-score">
-        <div className="push-num">{fmt(a.push)}</div>
-        <div className="muted small">推</div>
+        <div className="push-num">{fmt(extOnly ? ext.push : a.push)}</div>
+        <div className="muted small">{extOnly ? "外部參考推" : "推"}</div>
         <button className="icon-btn" aria-pressed={fav} aria-label="收藏"
           onClick={() => { onFav(); showToast(fav ? "已取消收藏" : "★ 已加入收藏"); }}>{fav ? "★" : "☆"}</button>
       </div>
