@@ -61,9 +61,8 @@ async function main() {
   await mkdir(outDir, { recursive: true });
   const generatedAt = new Date().toISOString();
   await writeFile(`${outDir}/catalog.json`, JSON.stringify({ generatedAt, source: API_URL, courses }));
-  // snapshot.json：目錄版本資訊 + 首頁/排行榜快照欄位（彙總由 Cloud Function
-  // rebuildSnapshots 寫入 Firestore snapshots/home；靜態檔先給空陣列，
-  // 前端讀不到可用快照時自動 fallback 即時計算）。
+  // snapshot.json：目錄版本資訊（免費版首頁/排行榜由前端即時計算，
+  // 不使用快照欄位；保留空陣列相容舊格式）。
   await writeFile(
     `${outDir}/snapshot.json`,
     JSON.stringify({

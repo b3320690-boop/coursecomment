@@ -24,7 +24,8 @@ service cloud.firestore {
     // 評價：公開讀取上架中文章。
     // 發文：登入者 ownerUid 必須等於自己的 uid；未登入裝置發文 ownerUid 必須為 null
     //（登入上線後可再收緊為僅 isSchoolUser()，見 docs/ADMIN.md）。
-    // 一人一課一則由前端資料層 + Cloud Function 彙總檢查，rules 無法跨文件唯一性保證。
+    // 一人一課一則由前端資料層檢查（免費版無 Cloud Function），rules 無法跨文件唯一性保證。
+    // 平均分/排行榜由前端即時計算，不寫彙總文件。
     match /reviews/{id} {
       allow read: if resource.data.status == 'published' || isAdmin()
         || (request.auth != null && resource.data.ownerUid == request.auth.uid);
@@ -41,8 +42,20 @@ service cloud.firestore {
         || (isSchoolUser() && resource.data.ownerUid == null
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerUid', 'updatedAt'])
             && request.resource.data.ownerUid == request.auth.uid)
-        // 按讚/檢舉計數（正式環境由 Function 處理檢舉隱藏）
-        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'reportCount']);
+        // 按讚：只能把 likes 加一或減一
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes'])
+            && (request.resource.data.likes == resource.data.likes + 1
+                || request.resource.data.likes == resource.data.likes - 1)
+            && request.resource.data.likes >= 0)
+        // 檢舉（免費版前端處理）：只能把 reportCount 加一；
+        // 達 3 次時可同時把 status 由 published 改為 hidden，不能改其他欄位
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reportCount'])
+            && request.resource.data.reportCount == resource.data.reportCount + 1)
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reportCount', 'status'])
+            && request.resource.data.reportCount == resource.data.reportCount + 1
+            && resource.data.status == 'published'
+            && request.resource.data.status == 'hidden'
+            && request.resource.data.reportCount >= 3);
       allow delete: if canContent()
         || (isSchoolUser() && resource.data.ownerUid == request.auth.uid);
     }
@@ -71,17 +84,17 @@ service cloud.firestore {
       allow read, write: if isSchoolUser() && request.auth.uid == uid;
     }
 
-    // 彙總與快照：只由 Cloud Functions 寫入，前端唯讀（低額度：首頁/排行榜讀快照）
+    // 彙總與快照：免費版前端即時計算、不使用這些集合；保留唯讀規則供升級 Blaze 後使用
     match /aggregates/{id} { allow read: if true; allow write: if false; }
     match /snapshots/{id} { allow read: if true; allow write: if false; }
-    // 管理員文件：本人可讀自己的權限，寫入只能由 Console / super Function
+    // 管理員文件：本人可讀自己的權限，寫入只能由 Firebase Console（免費版無 Function 代寫）
     match /admins/{uid} {
       allow read: if isAdmin() || (request.auth != null && request.auth.uid == uid);
       allow write: if false;
     }
     match /auditLogs/{id} { allow read: if isAdmin(); allow write: if false; }
     match /apiSyncLogs/{id} { allow read: if isAdmin(); allow write: if false; }
-    // 速率限制計數：只由 Cloud Functions 寫入
+    // 速率限制計數：免費版不使用（前端節流），保留封鎖規則供升級 Blaze 後使用
     match /rateLimits/{id} { allow read, write: if false; }
   }
 }

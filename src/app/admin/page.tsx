@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useAppData, upsertReview } from "@/lib/store";
+import { useAppData, upsertReview, loadAllReviewsForAdmin } from "@/lib/store";
 import { useAuthState } from "@/lib/auth";
 import { loadAdminProfile, adminCan } from "@/lib/account";
-import type { AdminProfile, ReviewStatus } from "@/lib/types";
+import type { AdminProfile, Review, ReviewStatus } from "@/lib/types";
 import { firebaseEnabled } from "@/lib/firebase";
 import ManualImport from "@/components/manual-import";
 
@@ -31,12 +31,20 @@ export default function AdminPage() {
     })();
   }, [auth.user]);
 
-  const hidden = data.reviews.filter((r) => r.status === "hidden");
-  const published = data.reviews.filter((r) => r.status === "published");
-  const searched = useMemo(() => data.reviews.filter((r) =>
+  // 公開資料只含 published；後台另外讀全部狀態（含 hidden/removed，rules 只允許管理員）
+  const [allReviews, setAllReviews] = useState<Review[] | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+  useEffect(() => {
+    if (firebaseEnabled && !admin) return;
+    loadAllReviewsForAdmin().then(setAllReviews).catch(() => setAllReviews(null));
+  }, [admin, reloadTick]);
+  const reviews = allReviews ?? data.reviews;
+  const hidden = reviews.filter((r) => r.status === "hidden");
+  const published = reviews.filter((r) => r.status === "published");
+  const searched = useMemo(() => reviews.filter((r) =>
     (statusFilter === "all" || r.status === statusFilter) &&
     (!q.trim() || (r.courseName + r.teacher + (r.text ?? "") + (r.nickname ?? "")).includes(q.trim()))
-  ).slice(0, 50), [data.reviews, q, statusFilter]);
+  ).slice(0, 50), [reviews, q, statusFilter]);
 
   // 登入守衛：正式環境需管理員登入；示範模式開放預覽
   if (firebaseEnabled && (auth.loading || adminLoading)) return <p className="muted">確認管理員權限中…</p>;
@@ -63,7 +71,8 @@ export default function AdminPage() {
   const canData = !firebaseEnabled || adminCan(role, "data");
 
   async function setStatus(r: (typeof data.reviews)[number], status: ReviewStatus) {
-    await upsertReview({ ...r, status, reportCount: status === "published" ? 0 : r.reportCount, updatedAt: Date.now() }, data.reviews);
+    await upsertReview({ ...r, status, reportCount: status === "published" ? 0 : r.reportCount, updatedAt: Date.now() }, reviews);
+    setReloadTick((t) => t + 1);
     data.refresh();
   }
 
@@ -118,9 +127,9 @@ export default function AdminPage() {
       <h2>課程／老師合併與 API 同步（尚未串接）</h2>
       <div className="card">
         <p className="small muted">
-          TODO：同名老師拆分/合併、重複課程合併需 Cloud Function 以批次更新 reviews.courseId/teacher 並重算彙總；
-          API 同步目前由 GitHub Actions 每日跑 scripts/sync-catalog.mjs 並上傳 artifact，
-          App Hosting 建置時產生目錄；同步紀錄將寫入 apiSyncLogs 後在此顯示。
+          TODO：同名老師拆分/合併、重複課程合併需批次更新 reviews.courseId/teacher
+          （免費版無 Cloud Function，升級 Blaze 後再做）；
+          課程目錄由 GitHub Actions 每日同步並部署到 Firebase Hosting（見 docs/DEPLOY.md）。
           {canData ? "" : "（你的角色沒有資料管理權限）"}
         </p>
         <div className="row gap">
@@ -131,8 +140,9 @@ export default function AdminPage() {
 
       <h2>多管理員管理（尚未串接）</h2>
       <p className="small muted">
-        TODO：新增/停用管理員與指派角色（super/content/data）需 super 權限 Cloud Function 寫入 admins/{`{uid}`}，
-        前端 rules 禁止直接寫入；目前請由 Firebase Console 建立 admins 文件。所有操作應寫入 auditLogs。
+        TODO：新增/停用管理員與指派角色（super/content/data）目前請由 Firebase Console
+        建立/修改 admins/{`{uid}`} 文件（前端 rules 禁止直接寫入，免費版無 Cloud Function 代寫）。
+        操作紀錄 auditLogs 待升級 Blaze 後補上。
       </p>
     </div>
   );

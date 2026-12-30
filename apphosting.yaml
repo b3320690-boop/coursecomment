@@ -1,3 +1,5 @@
+# 注意：全 Firebase 免費（Spark）版不使用 App Hosting，此檔保留僅供日後升級 Blaze 參考，
+# 部署時不會讀取（firebase.json 未包含 apphosting）。
 # Firebase App Hosting 設定（Next.js）
 # 環境變數在 Firebase Console / apphosting secrets 設定，不要把真實值寫進 repo。
 runConfig:

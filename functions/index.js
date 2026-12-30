@@ -1,3 +1,5 @@
+// 注意：全 Firebase 免費（Spark）版不部署 Cloud Functions（firebase.json 未包含 functions），
+// 此目錄保留供日後升級 Blaze 後啟用。免費版彙總/檢舉隱藏/目錄同步改由前端與 GitHub Actions 處理。
 /**
  * Cloud Functions（低額度設計）：
  * - onReviewWrite：評價寫入時同步更新課程/老師彙總（aggregates），讀取時不重算。

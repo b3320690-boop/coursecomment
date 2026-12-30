@@ -17,24 +17,16 @@ export default function Home() {
   const results = q.trim()
     ? data.courses.filter((c) => (c.nameZh + c.teacher + c.dept).includes(q.trim())).slice(0, 20)
     : [];
-  // 快照優先（靜態 snapshot.json / Firestore snapshots/home），無快照才即時計算
-  const snapshotHot = (data.snapshot?.hotCourses ?? [])
-    .map((row) => ({ course: data.courses.find((c) => c.id === row.key), a: row }))
-    .filter((x): x is { course: NonNullable<typeof x.course>; a: typeof x.a } => Boolean(x.course))
+  // 免費版即時計算：熱門課程與最新心得直接由 reviews 算（無快照）
+  const hot = [...data.courses]
+    .filter((c) => (byCourse.get(c.id)?.count ?? 0) > 0)
+    .sort((a, b) => hotScore(byCourse.get(b.id)!, data.favs.has(b.id) ? 1 : 0) - hotScore(byCourse.get(a.id)!, data.favs.has(a.id) ? 1 : 0))
     .slice(0, 3);
-  const hot = snapshotHot.length
-    ? snapshotHot.map((x) => x.course)
-    : [...data.courses]
-        .filter((c) => (byCourse.get(c.id)?.count ?? 0) > 0)
-        .sort((a, b) => hotScore(byCourse.get(b.id)!, data.favs.has(b.id) ? 1 : 0) - hotScore(byCourse.get(a.id)!, data.favs.has(a.id) ? 1 : 0))
-        .slice(0, 3);
-  const hotAgg = (id: string) => snapshotHot.find((x) => x.course.id === id)?.a ?? byCourse.get(id)!;
-  const latest = data.snapshot?.latestReviews?.length
-    ? data.snapshot.latestReviews.filter((r) => r.status === "published").slice(0, 3)
-    : data.reviews
-        .filter((r) => r.status === "published")
-        .sort((a, b) => Number(Boolean(b.text)) - Number(Boolean(a.text)) || b.createdAt - a.createdAt)
-        .slice(0, 3);
+  const hotAgg = (id: string) => byCourse.get(id)!;
+  const latest = data.reviews
+    .filter((r) => r.status === "published")
+    .sort((a, b) => Number(Boolean(b.text)) - Number(Boolean(a.text)) || b.createdAt - a.createdAt)
+    .slice(0, 3);
 
   return (
     <div>
@@ -64,7 +56,7 @@ export default function Home() {
       {latest.map((r) => (
         <div key={r.id}>
           <p className="small muted" style={{ marginBottom: 4 }}>
-            <Link href={`/courses/${encodeURIComponent(r.courseId)}`}><b>{r.courseName}</b>・{r.teacher}</Link>
+            <a href={`/courses/${encodeURIComponent(r.courseId)}/`}><b>{r.courseName}</b>・{r.teacher}</a>
           </p>
           <ReviewCard r={r} liked={data.likes.has(r.id)} reported={data.reports.has(r.id)}
             onLike={async () => { await toggleLike(r, data.reviews, data.likes.has(r.id)); data.refresh(); }}

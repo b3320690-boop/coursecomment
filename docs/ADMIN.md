@@ -9,14 +9,15 @@
 
 ## 實作方式
 - 管理員文件：`admins/{uid}` = `{ role, active, email, createdAt }`，
-  只能由 Firebase Console 或具 super 權限的 Cloud Function 建立（rules 禁止前端寫入）。
+  只能由 Firebase Console 手動建立（免費版無 Cloud Function 代寫，rules 禁止前端寫入）。
 - `firestore.rules` 的 `isAdmin()` 檢查 admins 文件存在且 active。
-- 所有管理操作應寫入 `auditLogs`（操作者、時間、對象、動作）。
+- 操作紀錄 `auditLogs` 待升級 Blaze 後補上（免費版前端寫入無法保證不可竄改）。
 - 後台頁面 `/admin`：登入守衛（正式環境未登入導向登入、非管理員擋下）、
   依角色啟用/停用操作、數據總覽、檢舉自動隱藏恢復/下架、文章搜尋管理（狀態篩選）。
   本機示範模式開放預覽，操作只影響本機資料。
-  TODO：課程/老師合併、API 同步觸發與紀錄顯示、多管理員新增/停用/指派角色、門檻設定
-  （介面已標示尚未串接，不假裝完成）。
+  後台另外讀全部狀態評價（含 hidden/removed，rules 只允許管理員）。
+  TODO：課程/老師合併、多管理員新增/停用/指派角色、門檻設定
+  （介面已標示尚未串接，不假裝完成；合併需批次更新，升級 Blaze 後做）。
 
 ## 登入（學校信箱驗證）
 - 只用 `@student.nsysu.edu.tw` email link，**絕不收集選課/SSO 密碼**。

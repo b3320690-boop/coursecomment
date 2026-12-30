@@ -81,7 +81,7 @@ export interface UserProfile {
   uid: string; email: string; likes: string[]; favs: string[];
   claimedReviewIds: string[]; createdAt: number; updatedAt: number;
 }
-/** Cloud Function rebuildSnapshots 產生的彙總列（aggregates 文件內容）。 */
+/** 彙總列（免費版前端即時計算用 Aggregate；此型別保留給升級 Blaze 後的快照）。 */
 export interface AggregateRow extends Aggregate {
   kind: "course" | "teacher"; key: string;
   courseName?: string | null; teacher?: string | null; updatedAt?: number;

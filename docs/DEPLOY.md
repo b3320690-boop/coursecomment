@@ -1,65 +1,88 @@
-# Firebase 設定與部署（好課推推）
+# Firebase 設定與部署（好課推推・全免費 Spark 版）
 
-目標架構：Next.js 部署在 Firebase App Hosting，Firestore 存評價/彙總/快照，
-Cloud Functions 做彙總、檢舉自動隱藏與快照重建，課程目錄走靜態 JSON 降低讀取額度。
+目標架構：Next.js 靜態輸出部署在 Firebase Hosting，Firestore 存評價/檢舉/外部參考分數，
+Authentication 做學校信箱登入。全部使用 Firebase 免費（Spark）方案，不需綁信用卡、
+不需 Blaze、不使用 App Hosting 與 Cloud Functions（Spark 不提供這兩者）。
+
+免費版做法：
+- 平均分、熱門課程、排行榜、最新心得由前端用評價即時計算（不寫彙總/快照文件）。
+- 檢舉滿 3 次由前端把文章改為 hidden，firestore.rules 限制只能改 reportCount/status。
+- 課程目錄由 GitHub Actions 每日同步、建置並部署到 Hosting（見下方 workflow 說明）。
+- 防灌水靠前端裝置節流＋檢舉自動隱藏；Turnstile 與伺服器端速率限制需升級 Blaze 後再加。
+- Firestore 免費額度：每日 5 萬次讀取、2 萬次寫入、1 GiB 儲存；超過當日暫停、隔天重置，不會扣款。
 
 ## 1. 建立 Firebase 專案（專案擁有者本人操作）
 1. 開 https://console.firebase.google.com ，用 Google 帳號登入。
-2. 建立專案，名稱建議 `coursecomment`（或 `hao-ke-tui-tui`），記下 Project ID。
-3. 升級為 Blaze 方案（App Hosting 與 Cloud Functions 需要），連結計費帳戶，
-   並在 Google Cloud Billing 設定預算警示（建議先設小額，例如每月 NT$100 提醒）。
-4. 在專案設定中新增 Web 應用程式，取得 Web 設定值：
+2. 建立專案（已建立可略過），記下 Project ID。保持 Spark 免費方案，不要升級 Blaze。
+3. 在專案設定中新增 Web 應用程式，取得 Web 設定值：
    apiKey、authDomain、projectId、storageBucket、messagingSenderId、appId。
    這些是公開的 Web 設定，不是私鑰；權限控制靠 firestore.rules。
 
 ## 2. 啟用服務
-- Firestore Database：建立資料庫，地區建議 asia-east1（台灣）。
+- Firestore Database：建立資料庫，地區建議 asia-east1（台灣），以正式模式建立。
 - Authentication：啟用 Email/Password 並開啟 Email link（passwordless）登入。
   登入只允許 @student.nsysu.edu.tw；絕不收集選課系統/SSO 密碼。
-- App Hosting：建立 backend，連接 GitHub repo，分支 `main`，根目錄 `.`。
-  連結 `b3320690-boop/coursecomment`；課程 API repo 留在原帳號不動。
+  在 Authentication 設定把部署後的 Hosting 網域加入授權網域（預設已含 *.web.app / *.firebaseapp.com）。
+- Hosting：不需在 Console 先建立，第一次 `firebase deploy` 會自動建立預設站台。
 
-## 3. 設定環境變數（App Hosting secrets）
-在 App Hosting 後端設定下列 secrets（名稱需與 apphosting.yaml 一致）：
+## 3. 設定環境變數
+複製 `.env.example` 為 `.env.local`，填入 Web 設定：
 - NEXT_PUBLIC_FIREBASE_API_KEY
 - NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
 - NEXT_PUBLIC_FIREBASE_PROJECT_ID
 - NEXT_PUBLIC_FIREBASE_APP_ID
 - NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
 - NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
-- NEXT_PUBLIC_TURNSTILE_SITE_KEY（人機驗證，未設定時前端跳過並標示）
 
-不要把真實值寫進 repo；本機開發用 `.env.local`（已 gitignore）。
+靜態網站的設定值會打包進前端程式（公開值）。不要把 `.env.local` 提交到 repo。
 
-## 4. 部署 Firestore 規則、索引與 Cloud Functions
+## 4. 建置與部署
 ```bash
+npm install
 npm i -g firebase-tools
 firebase login
 firebase use <your-project-id>
-npm run sync:catalog
-firebase deploy --only firestore:rules,firestore:indexes,functions
+npm run build:catalog   # 同步課程目錄 + 靜態輸出到 out/
+firebase deploy --only hosting,firestore:rules,firestore:indexes
 ```
+部署完成會給 Hosting 網址（https://<project-id>.web.app）。
 
-## 5. 部署網站
-App Hosting 連接 GitHub（新帳號 repo）後，push 到 `main` 會自動建置部署。
-建置指令已設為 `npm run build:catalog`（先 `sync:catalog` 產生目錄再 build，
-產生檔不進版控）；apphosting.yaml 的 `scripts.buildCommand` 格式需在連結
-Firebase 時驗證，若平台不支援，改在 Console 設定 build command。
-GitHub Actions 每日同步檢查只上傳 artifact，不自動 commit 產生檔。
-Turnstile secret 用 `firebase functions:secrets:set TURNSTILE_SECRET_KEY` 設定，
-絕不寫進 repo；未設定時 verifyTurnstile 回傳 skipped，正式上線前必須設定。
+注意：`firebase.json` 只包含 hosting 與 firestore，不部署 functions / apphosting；
+`functions/` 與 `apphosting.yaml` 保留僅供日後升級 Blaze 參考。
 
-## 6. 上線檢查
-- 首頁搜尋、進階搜尋、課程頁、老師頁、排行榜可正常開啟。
-- 快速/完整評分可送出，平均與排行榜正確，檢舉 3 次自動隱藏。
-- 示範評價有清楚標示；正式上線前移除或保留標示，避免誤認為真實評價。
-- Firebase Console 設定預算警示；檢查 Firestore 用量。
-- Authentication 的授權網域加入正式網域。
+## 5. 每日自動同步與部署（GitHub Actions）
+workflow 內容在 `docs/github-workflow-catalog-sync.yml`。GitHub App 無 workflows
+寫入權限，請手動把該檔放到 repo 的 `.github/workflows/catalog-sync.yml`
+（GitHub 網頁新增檔案貼上內容即可），並在 repo Settings 設定：
+- Secrets：`FIREBASE_SERVICE_ACCOUNT`（Firebase Console → 專案設定 → 服務帳戶
+  產生私密金鑰 JSON，整段貼上；此為機密，不要寫進 repo）
+- Variables：`NEXT_PUBLIC_FIREBASE_*` 六個公開 Web 設定值
+
+之後每日台灣 09:10 自動同步課程目錄、建置並部署 Hosting；也可手動觸發。
+未設定 Variables 時 workflow 只建置檢查、不部署。
+
+## 6. 管理員建立
+管理後台需 admins 文件：用管理員學校信箱登入一次後，在 Firebase Console 的
+Firestore 手動建立 `admins/{uid}` = `{ role: "super", active: true, email, createdAt }`
+（uid 在 Authentication 使用者清單可查）。前端 rules 禁止直接寫入 admins。
+
+## 7. 上線檢查
+- 首頁搜尋、進階搜尋、課程頁（/courses/<id>/）、老師頁、排行榜可正常開啟。
+- 快速/完整評分可送出，平均與排行榜正確，檢舉 3 次自動隱藏、後台可恢復。
+- 學校信箱 email link 登入寄送/回跳正常；非學校信箱被擋下。
+- 示範評價有清楚標示；正式上線前確認是否保留。
+- 在 Firebase Console 檢查 Firestore 用量是否在免費額度內。
+
+## 已知取捨（免費版）
+- 無伺服器端驗證：發文防灌水只有前端節流與檢舉機制，惡意使用者可繞過節流；
+  rules 已限制欄位格式、計數增減與隱藏條件。流量或灌水變嚴重時升級 Blaze
+  加回 Cloud Functions（functions/ 已保留）與 Turnstile。
+- 首頁/排行榜即時計算只讀最近 500 則 published 評價；評價量大增後需改彙總快照。
+- 課程目錄每日更新一次（GitHub Actions），非即時。
 
 ## 連結 Firebase 後需驗證
 - 登入 email link 寄送/回跳/跨裝置確認、裝置文章認領與按讚收藏合併。
-- Firestore rules/indexes 部署、admins/{uid} 建立與後台守衛。
-- snapshots/home 重建與前端快照讀取、scheduledCatalogSync 紀錄。
-- Turnstile site key/secret 驗證、checkRateLimit 串接發文/檢舉流程。
-- App Hosting buildCommand 實際建置與目錄產生。
-- 尚未串接：課程/老師合併、API 同步觸發、多管理員管理介面（TODO 已標示）。
+- Firestore rules/indexes 部署、admins/{uid} 建立與後台守衛、後台讀全部狀態評價。
+- 檢舉 3 次前端自動隱藏在真實 Firestore 上成立（rules 條件）。
+- GitHub Actions workflow 手動放回後，每日同步與部署成功。
+- 尚未串接：課程/老師合併、多管理員管理介面、檢舉原因分類與 audit log（TODO 已標示）。

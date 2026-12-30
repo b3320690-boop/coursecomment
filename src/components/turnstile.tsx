@@ -2,7 +2,9 @@
 import { useEffect, useRef } from "react";
 
 /**
- * Cloudflare Turnstile 人機驗證介面。
+ * Cloudflare Turnstile 人機驗證介面（目前未使用）。
+ * 全 Firebase 免費（Spark）版沒有伺服器可驗證 token，發文頁已移除此元件，
+ * 改以裝置節流＋檢舉自動隱藏防灌水；升級 Blaze 後可接回 verifyTurnstile。
  * 設定 NEXT_PUBLIC_TURNSTILE_SITE_KEY 後顯示驗證元件並回傳 token；
  * 未設定時跳過（顯示標示），本機示範模式可直接發文。
  * 正式環境 token 需送 Cloud Function verifyTurnstile 以 secret 驗證

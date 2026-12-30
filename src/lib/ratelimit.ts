@@ -1,8 +1,8 @@
 "use client";
 /**
- * 前端節流（第一道防線）：同一裝置短時間內重複發文/檢舉先擋下。
- * 正式環境另有 Cloud Functions checkRateLimit 與 firestore.rules 檢查，
- * 前端節流不能取代伺服器端限制（見 docs/ARCHITECTURE.md）。
+ * 前端節流（免費版唯一一道防線）：同一裝置短時間內重複發文/檢舉先擋下。
+ * Spark 免費版沒有 Cloud Functions 做伺服器端速率限制，firestore.rules
+ * 只驗證欄位格式；升級 Blaze 後可加回 checkRateLimit（見 docs/ARCHITECTURE.md）。
  */
 const KEY = "hkt-rate-limit";
 export const RATE_LIMITS = { post: 30_000, report: 10_000, like: 1_000 } as const;

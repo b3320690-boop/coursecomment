@@ -41,7 +41,7 @@ export default function MyPage() {
       {mine.map((r) => (
         <div key={r.id}>
           <p className="small muted" style={{ marginBottom: 4 }}>
-            <Link href={`/courses/${encodeURIComponent(r.courseId)}`}><b>{r.courseName}</b>・{r.teacher}</Link>
+            <a href={`/courses/${encodeURIComponent(r.courseId)}/`}><b>{r.courseName}</b>・{r.teacher}</a>
             {r.status === "hidden" && <span className="demo-tag">已被檢舉自動隱藏，待管理員確認</span>}
             {!r.ownerUid && auth.user && <span className="demo-tag">尚未認領</span>}
           </p>

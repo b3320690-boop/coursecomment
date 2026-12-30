@@ -25,18 +25,20 @@ npm run sync:catalog   # 產生 public/data/catalog.json 與 snapshot.json（不
 複製 `.env.example` 為 `.env.local` 並填入 Firebase Web 設定。
 未填時使用本機示範模式。不要把真實金鑰或 `.env.local` 提交到 repo。
 
-## Firebase 部署
-需要 Blaze 方案（App Hosting 與 Cloud Functions）並設定預算警示。
+## Firebase 部署（全免費 Spark 版）
+不用綁卡、不用 Blaze：Next.js 靜態輸出放 Firebase Hosting，
+Firestore 存評價、Authentication 做學校信箱登入。
+Spark 不提供 App Hosting 與 Cloud Functions，彙總/排行榜改前端即時計算、
+檢舉自動隱藏改前端處理、課程目錄由 GitHub Actions 每日同步部署。
 
 ```bash
 npm i -g firebase-tools
 firebase login
 firebase use <your-project-id>
-firebase deploy --only firestore:rules,firestore:indexes,functions
-# App Hosting：連接此 GitHub repo 後自動部署（apphosting.yaml）
+npm run build:catalog   # 同步課程目錄 + 靜態輸出到 out/
+firebase deploy --only hosting,firestore:rules,firestore:indexes
 ```
 
-部署前先執行 `npm run sync:catalog` 產生目錄，或在 CI 建置步驟加入。
 完整步驟見 [docs/DEPLOY.md](docs/DEPLOY.md)。
 
 ## 功能
@@ -47,22 +49,22 @@ firebase deploy --only firestore:rules,firestore:indexes,functions
 - 匿名或暱稱；心得等欄位全選填；直接上架；檢舉 3 次自動隱藏待管理員確認
 - 按讚、收藏先存裝置；同一裝置一門課一則評價，可編輯/刪除自己的文章
 - 學校信箱 email link 登入（含回跳完成）、裝置文章認領與按讚/收藏合併到帳號、一帳號一門課一則
-- 首頁/排行榜快照優先讀取（靜態 snapshot.json → Firestore snapshots/home → 即時計算 fallback）
+- 首頁熱門/排行榜/平均分由前端即時計算（免費版無 Cloud Function 快照）
 - 管理後台登入守衛與 admins/{uid} 角色檢查、文章搜尋管理
 - 後台手動匯入外部分數：貼上文章只截取課程與甜/涼/推，不存原文與作者，
   課程頁獨立顯示外部參考分數，不計入站內平均與排行榜（見 docs/ADMIN.md）
-- GitHub Actions 每日課程目錄同步檢查（artifact，不自動 commit 產生檔）
-- Turnstile 人機驗證介面（未設定時跳過並標示）與前端/伺服器速率限制骨架
+- GitHub Actions 每日同步課程目錄、建置並部署到 Firebase Hosting（workflow 需手動放回 .github/workflows/）
+- 前端裝置節流防灌水（Turnstile/伺服器速率限制需升級 Blaze 後再加，程式已保留）
 - 底部導覽：首頁、排行榜、＋評分（正中間）、收藏、我的
 
 ## 尚未完成（需連結 Firebase 後驗證/完成）
-- Firebase 專案建立、Blaze、Web 設定、Firestore/Auth/App Hosting 連結與正式部署
+- Firebase 專案已建立；待啟用 Firestore/Auth、取得 Web 設定並首次部署（Spark 免費版）
   —— 安全底線：絕不收集選課系統／SSO 密碼，只用 @student.nsysu.edu.tw 信箱驗證。
-- 登入/認領/合併、快照、後台權限、Turnstile secret 驗證在真實 Firebase 上的實測
+- 登入/認領/合併、後台權限、檢舉自動隱藏在真實 Firebase 上的實測
 - 管理後台課程/老師合併、API 同步觸發、多管理員管理介面（TODO 已標示，見 docs/ADMIN.md）
 - 留言功能（未定案，不在第一版）
 
-> Repo：`b3320690-boop/coursecomment`。App Hosting 連結時用這個 repo；
+> Repo：`b3320690-boop/coursecomment`。GitHub Actions 部署用這個 repo；
 > 課程 API repo 留在原帳號不動。
 
 ## 資料來源聲明
