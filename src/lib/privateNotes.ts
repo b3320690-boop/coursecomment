@@ -2,12 +2,13 @@
 import type { PrivateNote } from "./types";
 import { getDb, firebaseEnabled } from "./firebase";
 import { externalScoreKey, contentFingerprint } from "./manualImport";
-import { ensureCourseAliases, resolveCourseId } from "./catalogAliases";
+import { ensureCourseAliases, resolveCourseId, courseIdVariants } from "./catalogAliases";
 
 /**
- * 管理員私人評價整理資料層。
- * Firestore: privateNotes 集合，rules 限定管理員（super/content）讀寫；
- * 前台不讀取這個集合，一般使用者完全看不到。
+ * 私人評價整理資料層。
+ * Firestore: privateNotes 集合，rules 限定管理員（super/content）寫入；
+ * 讀取為管理員或已兌換邀請碼的朋友（課程頁「課程評論」，見 lib/invite.ts），
+ * 無權限者讀不到（403），搜尋/首頁/老師頁不讀取此集合。
  * 未設定 Firebase 時用 localStorage 示範。
  */
 const LS_KEY = "hkt-private-notes-v1";
@@ -132,3 +133,44 @@ export async function deletePrivateNote(id: string, all: PrivateNote[]): Promise
   const { doc, deleteDoc } = await import("firebase/firestore");
   await deleteDoc(doc(getDb()!, "privateNotes", id));
 }
+
+/**
+ * 課程頁「課程評論」：讀單一課程的評價內文。
+ * 權限由 firestore.rules 把關（管理員或已兌換邀請碼且碼仍有效）；
+ * 無權限時 getDocs 丟 permission-denied，呼叫端顯示邀請碼入口。
+ * 不用 orderBy 避免複合索引，前端排序即可。
+ */
+export async function loadPrivateNotesForCourse(courseId: string): Promise<PrivateNote[]> {
+  await ensureCourseAliases();
+  const variants = courseIdVariants(courseId);
+  if (!firebaseEnabled) {
+    return readLocal()
+      .filter((n) => n.courseId != null && variants.includes(n.courseId))
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+  const { collection, getDocs, query, where } = await import("firebase/firestore");
+  const db = getDb()!;
+  const out: PrivateNote[] = [];
+  for (let i = 0; i < variants.length; i += 10) {
+    const snap = await getDocs(query(
+      collection(db, "privateNotes"),
+      where("courseId", "in", variants.slice(i, i + 10))
+    ));
+    out.push(...snap.docs.map((d) => ({ ...(d.data() as PrivateNote), id: d.id })));
+  }
+  return out.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/**
+ * 前台合併顯示用：有權限（管理員/邀請成員）時一次讀全部評論內文，
+ * 首頁/搜尋/課程頁共用同一份快取，不重複讀 Firestore。
+ * 無權限時 loadPrivateNotes 會被 rules 拒（permission-denied），不快取失敗。
+ */
+let notesCache: Promise<PrivateNote[]> | null = null;
+export function loadPrivateNotesCached(): Promise<PrivateNote[]> {
+  if (!notesCache) {
+    notesCache = loadPrivateNotes().catch((e) => { notesCache = null; throw e; });
+  }
+  return notesCache;
+}
+export function clearPrivateNotesCache(): void { notesCache = null; }

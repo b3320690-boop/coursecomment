@@ -4,10 +4,19 @@ import Link from "next/link";
 import { useAppData, toggleFav, toggleLike, reportReview } from "@/lib/store";
 import { aggregateByCourse, EMPTY_AGGREGATE, hotScore } from "@/lib/aggregate";
 import { CourseCard, ReviewCard, showToast } from "@/components/ui";
+import { useInviteNotes, noteAsReview } from "@/components/invite";
 
 export default function Home() {
   const data = useAppData();
+  const invite = useInviteNotes();
   const [q, setQ] = useState("");
+  // 有邀請權限時課程卡顯示最新心得摘要（外部匯入/站內同樣式）；無權限不顯示
+  const previewOf = (courseId: string) => {
+    if (!invite.allowed) return undefined;
+    const note = invite.notesByCourse.get(courseId)?.[0];
+    if (note?.text) return note.text;
+    return data.reviews.find((r) => r.courseId === courseId && r.status === "published" && r.text)?.text;
+  };
   // 一次遍歷建索引，只聚合有評價的課程；不再 9,515 門逐門 filter
   const byCourse = useMemo(
     () => aggregateByCourse(data.reviews, data.externalByCourse),
@@ -29,10 +38,14 @@ export default function Home() {
     .sort((x, y) => hotScore(y.a, data.favs.has(y.c.id) ? 1 : 0) - hotScore(x.a, data.favs.has(x.c.id) ? 1 : 0)
       || (y.a.push ?? -1) - (x.a.push ?? -1))
     .slice(0, 12), [byCourse, courseById, data.favs]);
-  const latest = useMemo(() => data.reviews
-    .filter((r) => r.status === "published")
-    .sort((a, b) => Number(Boolean(b.text)) - Number(Boolean(a.text)) || b.createdAt - a.createdAt)
-    .slice(0, 3), [data.reviews]);
+  // 最新心得：有邀請權限時外部匯入心得同卡片混入；無權限只有站內評價
+  const latest = useMemo(() => [
+    ...data.reviews.filter((r) => r.status === "published")
+      .map((r) => ({ kind: "site" as const, r, at: r.createdAt })),
+    ...(invite.allowed ? invite.notes.filter((n) => n.courseId)
+      .map((n) => ({ kind: "external" as const, n, r: noteAsReview(n), at: n.createdAt })) : []),
+  ].sort((a, b) => Number(Boolean(b.r.text)) - Number(Boolean(a.r.text)) || b.at - a.at)
+    .slice(0, 3), [data.reviews, invite.allowed, invite.notes]);
 
   return (
     <div>
@@ -52,6 +65,7 @@ export default function Home() {
           <div className="card-grid">
           {results.map((c) => (
             <CourseCard key={c.id} course={c} a={byCourse.get(c.id) ?? EMPTY_AGGREGATE} fav={data.favs.has(c.id)}
+              preview={previewOf(c.id)}
               onFav={() => { toggleFav(c.id); data.refreshLocal(); }} />
           ))}
           </div>
@@ -64,19 +78,25 @@ export default function Home() {
       <div className="card-grid">
       {hot.map(({ c, a }) => (
         <CourseCard key={c.id} course={c} a={a} fav={data.favs.has(c.id)}
+          preview={previewOf(c.id)}
           onFav={() => { toggleFav(c.id); data.refreshLocal(); }} />
       ))}
       </div>
       <h2>最新心得</h2>
       <div className="review-grid">
-      {latest.map((r) => (
-        <div key={r.id}>
+      {latest.map((item) => (
+        <div key={item.r.id}>
           <p className="small muted" style={{ marginBottom: 4 }}>
-            <a href={`/courses/${encodeURIComponent(r.courseId)}/`}><b>{r.courseName}</b>・{r.teacher}</a>
+            <a href={`/courses/${encodeURIComponent(item.r.courseId)}/`}><b>{item.r.courseName}</b>・{item.r.teacher}</a>
           </p>
-          <ReviewCard r={r} liked={data.likes.has(r.id)} reported={data.reports.has(r.id)}
-            onLike={async () => { await toggleLike(r, data.reviews, data.likes.has(r.id)); data.refresh(); }}
-            onReport={async () => { await reportReview(r, data.reviews, "其他"); data.refresh(); showToast("已送出檢舉，謝謝你"); }} />
+          {item.kind === "external" ? (
+            <ReviewCard r={item.r} liked={false} reported={false} onLike={() => {}} onReport={() => {}}
+              source={{ label: item.n.sourceLabel, url: item.n.sourceUrl, semester: item.n.semester }} />
+          ) : (
+            <ReviewCard r={item.r} liked={data.likes.has(item.r.id)} reported={data.reports.has(item.r.id)}
+              onLike={async () => { await toggleLike(item.r, data.reviews, data.likes.has(item.r.id)); data.refresh(); }}
+              onReport={async () => { await reportReview(item.r, data.reviews, "其他"); data.refresh(); showToast("已送出檢舉，謝謝你"); }} />
+          )}
         </div>
       ))}
       </div>

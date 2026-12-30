@@ -157,7 +157,7 @@ export interface ExternalScore {
 
 /**
  * 管理員私人評價整理筆記：手動匯入時擷取的評價內文，依課程分類。
- * 只存 privateNotes 集合，firestore.rules 限定管理員（super/content）讀寫，
+ * 只存 privateNotes 集合，firestore.rules 限定管理員寫入，讀取為管理員或已兌換邀請碼成員，
  * 前台不讀取、不顯示，一般使用者完全看不到。
  */
 export interface PrivateNote {
@@ -186,4 +186,26 @@ export interface HomeSnapshot {
   courseCount?: number; teacherCount?: number; source?: string;
   hotCourses: AggregateRow[]; courseRanking: AggregateRow[];
   teacherRanking: AggregateRow[]; latestReviews: Review[];
+}
+
+/**
+ * 邀請碼（朋友限定看課程評論）：inviteCodes/{code}，只有管理員可讀寫清單，
+ * 兌換者讀不到碼文件本身，rules 在兌換寫入時驗證存在/啟用/未過期。
+ * 不寫進公開更新說明（私人功能）。
+ */
+export interface InviteCode {
+  code: string;
+  note: string; // 備註（給誰的）
+  active: boolean;
+  expiresAt: number | null; // null = 不過期
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** 邀請成員：inviteMembers/{uid}，兌換成功後由本人寫入，rules 驗證碼有效。 */
+export interface InviteMember {
+  uid: string;
+  code: string;
+  redeemedAt: number;
 }

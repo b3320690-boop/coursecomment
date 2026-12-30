@@ -38,7 +38,7 @@ export default function LoginPage() {
         這裡只給管理員進後台，帳號由站長在 Firebase Console 建立，不開放註冊。
       </p>
       {!firebaseEnabled && <p className="demo-tag">登入功能尚未啟用（Firebase 未設定）。</p>}
-      {auth.user ? (
+      {auth.user && !auth.user.isAnonymous ? (
         <div className="card">
           <p>已登入：<b>{auth.user.email}</b></p>
           <div className="row gap">

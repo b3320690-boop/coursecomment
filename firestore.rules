@@ -83,8 +83,49 @@ service cloud.firestore {
       allow delete: if canContent();
     }
 
-    // 管理員私人評價整理：手動匯入擷取的評價內文，依課程分類，
-    // 只有管理員（super/content）可讀寫；前台不讀取，一般使用者完全看不到。
+    // 邀請碼（朋友限定看課程評論）：inviteCodes/{code} 只有管理員可讀寫，
+    // 兌換者讀不到、列舉不了碼文件；兌換時本人寫 inviteMembers/{uid}，
+    // rules 在寫入當下驗證碼存在、啟用、未過期。停用/刪除/過期/撤銷即刻失效。
+    function validInviteCode(code) {
+      return code is string
+        && exists(/databases/$(database)/documents/inviteCodes/$(code))
+        && get(/databases/$(database)/documents/inviteCodes/$(code)).data.active == true
+        && (get(/databases/$(database)/documents/inviteCodes/$(code)).data.get('expiresAt', null) == null
+            || get(/databases/$(database)/documents/inviteCodes/$(code)).data.expiresAt > request.time.toMillis());
+    }
+    function isInviteMember() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/inviteMembers/$(request.auth.uid))
+        && validInviteCode(get(/databases/$(database)/documents/inviteMembers/$(request.auth.uid)).data.code);
+    }
+    match /inviteCodes/{code} {
+      allow read: if canContent();
+      allow create, update: if canContent()
+        && code.matches('[A-Z0-9][A-Z0-9-]{3,31}')
+        && request.resource.data.keys().hasOnly(['note', 'active', 'expiresAt', 'createdBy', 'createdAt', 'updatedAt'])
+        && request.resource.data.active is bool
+        && request.resource.data.get('note', '') is string
+        && request.resource.data.get('note', '').size() <= 100
+        && (request.resource.data.get('expiresAt', null) == null
+            || request.resource.data.expiresAt is number);
+      allow delete: if canContent();
+    }
+    match /inviteMembers/{uid} {
+      // 本人可讀自己的成員文件；清單只有管理員（後台成員管理）
+      allow get: if canContent() || (request.auth != null && request.auth.uid == uid);
+      allow list: if canContent();
+      // 兌換：本人寫入且碼當下有效（存在/啟用/未過期），假碼直接被拒
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['code', 'redeemedAt'])
+        && request.resource.data.redeemedAt is number
+        && validInviteCode(request.resource.data.code);
+      // 本人清除權限或管理員撤銷
+      allow delete: if canContent() || (request.auth != null && request.auth.uid == uid);
+    }
+
+    // 私人評價整理：手動匯入擷取的評價內文，依課程分類。
+    // 寫入只有管理員（super/content）；讀取為管理員或已兌換邀請碼的朋友
+    // （課程頁「課程評論」），未兌換/未登入讀取一律拒絕。
     function validPrivateNote(d) {
       return validImportedScore(d.sweet) && validImportedScore(d.cool) && validImportedScore(d.push)
         && validImportedScore(d.get('content', null)) && validGrade(d)
@@ -96,7 +137,7 @@ service cloud.firestore {
         && d.sourceLabel is string;
     }
     match /privateNotes/{id} {
-      allow read: if canContent();
+      allow read: if canContent() || isInviteMember();
       allow create, update: if canContent() && validPrivateNote(request.resource.data);
       allow delete: if canContent();
     }

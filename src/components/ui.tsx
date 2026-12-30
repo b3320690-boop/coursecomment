@@ -69,10 +69,15 @@ export function ScoreBadges({ a }: { a: Aggregate }) {
   );
 }
 
-export function CourseCard({ course, a, fav, onFav }: { course: Course; a: Aggregate; fav: boolean; onFav: () => void }) {
+export function CourseCard({ course, a, fav, onFav, preview }: {
+  course: Course; a: Aggregate; fav: boolean; onFav: () => void;
+  /** 有邀請權限時顯示的最新心得摘要（外部匯入與站內同樣式）；無權限不傳、不洩漏 */
+  preview?: string;
+}) {
   // a 為合併平均（站內評價 + 外部參考）；筆數組成標示來源，不混淆。
   return (
-    <div className="card course-card">
+    <div className="card">
+    <div className="course-card">
       <a href={`/courses/${encodeURIComponent(course.id)}/`} className="course-main">
         <div className="course-name">{course.nameZh}</div>
         <div className="muted">{course.teacher}・{deptLabel(course)}{course.semester ? `・最近開課 ${course.semester}` : ""}</div>
@@ -86,6 +91,14 @@ export function CourseCard({ course, a, fav, onFav }: { course: Course; a: Aggre
           onClick={() => { onFav(); showToast(fav ? "已取消收藏" : "★ 已加入收藏"); }}>{fav ? "★" : "☆"}</button>
       </div>
     </div>
+    {preview && (
+      <a href={`/courses/${encodeURIComponent(course.id)}/`} className="small" style={{ display: "block", marginTop: 8 }}>
+        <span className="muted">最新心得：</span>
+        {preview.length > 90 ? `${preview.slice(0, 90)}…` : preview}
+        <span style={{ color: "#c2255c", fontWeight: 700 }}> 看完整心得 →</span>
+      </a>
+    )}
+    </div>
   );
 }
 
@@ -93,8 +106,10 @@ const CHECK_LABELS: [keyof Review["checks"], string][] = [
   ["homework", "作業"], ["report", "報告"], ["exam", "考試"], ["attendance", "點名"], ["group", "小組"],
 ];
 
-export function ReviewCard({ r, liked, reported, onLike, onReport }: {
+export function ReviewCard({ r, liked, reported, onLike, onReport, source }: {
   r: Review; liked: boolean; reported: boolean; onLike: () => void; onReport: () => void;
+  /** 外部匯入心得（邀請限定）：同卡片樣式混入評價串，只多一行來源小字、無按讚檢舉 */
+  source?: { label: string; url?: string; semester?: string };
 }) {
   return (
     <article className="card">
@@ -129,12 +144,19 @@ export function ReviewCard({ r, liked, reported, onLike, onReport }: {
         ))}
         {r.tags.map((t) => <span key={t} className="chip">#{t}</span>)}
       </div>
+      {source ? (
+        <p className="small muted" style={{ margin: "8px 0 0" }}>
+          {source.semester ? `${source.semester}・` : ""}來源：{source.label}
+          {source.url && <>・<a href={source.url} target="_blank" rel="noreferrer" style={{ color: "#c2255c" }}>原文連結</a></>}
+        </p>
+      ) : (
       <div className="row gap">
         <button className={liked ? "text-btn liked" : "text-btn"} aria-pressed={liked}
           onClick={() => { onLike(); showToast(liked ? "已取消按讚" : "♥ 已按讚"); }}>{liked ? "♥" : "♡"} {r.likes}</button>
         <button className="text-btn muted" disabled={reported}
           onClick={onReport}>{reported ? "已檢舉" : "檢舉"}</button>
       </div>
+      )}
     </article>
   );
 }

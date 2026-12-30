@@ -5,17 +5,19 @@ import { useAuthState, signOutUser } from "@/lib/auth";
 import { isMine } from "@/lib/account";
 import { ReviewCard, showToast } from "@/components/ui";
 import { APP_VERSION } from "@/lib/version";
+import { InviteStatusCard } from "@/components/invite";
 
 export default function MyPage() {
   const data = useAppData();
   const auth = useAuthState();
-  const uid = auth.user?.uid ?? null;
+  const uid = auth.user && !auth.user.isAnonymous ? auth.user.uid : null;
   const mine = data.reviews.filter((r) => isMine(r, uid, data.device));
   return (
     <div>
       <h1>我的</h1>
       <p className="muted small">不用登入，文章以這台裝置認定（一裝置一門課一則）。</p>
       <p><Link href="/favorites">我的收藏 →</Link>・<Link href="/rules">使用規則</Link>・<Link href="/changelog">更新說明（v{APP_VERSION}）</Link></p>
+      <InviteStatusCard />
       <h2>我的文章</h2>
       {mine.length === 0 && <p className="muted">還沒有發表評價。</p>}
       <div className="review-grid">
@@ -38,7 +40,7 @@ export default function MyPage() {
       ))}
       </div>
       <p className="muted small" style={{ marginTop: 32 }}>
-        {auth.user
+        {auth.user && !auth.user.isAnonymous
           ? <>管理員已登入（{auth.user.email}）・<Link href="/admin">管理後台</Link>・<button className="text-btn" onClick={() => signOutUser()}>登出</button></>
           : <Link href="/login">管理員登入</Link>}
       </p>

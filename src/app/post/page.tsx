@@ -201,7 +201,8 @@ function PostForm() {
     const rate = checkClientRateLimit("post");
     if (!rate.ok) return setError(`操作太頻繁，請 ${rate.waitSec} 秒後再送出`);
     // 一人一課一則：登入以帳號（uid）認定，未登入以裝置認定；已有評價改為編輯原評價
-    const existing = editing ?? findExistingReview(data.reviews, course.id, auth.user?.uid ?? null, data.device);
+    const ownerUid = auth.user && !auth.user.isAnonymous ? auth.user.uid : null;
+    const existing = editing ?? findExistingReview(data.reviews, course.id, ownerUid, data.device);
     const now = Date.now();
     const review: Review = {
       id: existing?.id ?? crypto.randomUUID(),
@@ -219,7 +220,7 @@ function PostForm() {
       tags: tags.split(/[\s,，#]+/).filter(Boolean), checks,
       status: existing?.status ?? "published",
       likes: existing?.likes ?? 0, reportCount: existing?.reportCount ?? 0,
-      deviceId: data.device, ownerUid: auth.user?.uid ?? existing?.ownerUid ?? null, createdAt: existing?.createdAt ?? now, updatedAt: now,
+      deviceId: data.device, ownerUid: ownerUid ?? existing?.ownerUid ?? null, createdAt: existing?.createdAt ?? now, updatedAt: now,
     };
     setSubmitting(true);
     try {

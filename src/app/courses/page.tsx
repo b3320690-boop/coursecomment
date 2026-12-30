@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useAppData, toggleFav } from "@/lib/store";
 import { aggregateByCourse, EMPTY_AGGREGATE, hotScore } from "@/lib/aggregate";
 import { CourseCard } from "@/components/ui";
+import { useInviteNotes } from "@/components/invite";
 import type { ScoreKey } from "@/lib/types";
 import { SCORE_META } from "@/lib/types";
 
@@ -13,6 +14,7 @@ const PAGE = 30;
 function AdvancedSearch() {
   const params = useSearchParams();
   const data = useAppData();
+  const invite = useInviteNotes();
   const [q, setQ] = useState(params.get("q") ?? "");
   const [dept, setDept] = useState("");
   const [compulsory, setCompulsory] = useState("");
@@ -93,6 +95,8 @@ function AdvancedSearch() {
       <div className="card-grid">
       {list.slice(0, shown).map((c) => (
         <CourseCard key={c.id} course={c} a={byCourse.get(c.id) ?? EMPTY_AGGREGATE} fav={data.favs.has(c.id)}
+          preview={invite.allowed ? (invite.notesByCourse.get(c.id)?.[0]?.text
+            ?? data.reviews.find((r) => r.courseId === c.id && r.status === "published" && r.text)?.text) : undefined}
           onFav={() => { toggleFav(c.id); data.refreshLocal(); }} />
       ))}
       </div>

@@ -8,6 +8,7 @@ import type { AdminProfile, Review, ReviewStatus } from "@/lib/types";
 import { firebaseEnabled } from "@/lib/firebase";
 import ManualImport from "@/components/manual-import";
 import PrivateNotes from "@/components/private-notes";
+import InviteAdmin from "@/components/invite-admin";
 
 /**
  * 管理後台：數據總覽、檢舉處理、文章搜尋管理。
@@ -21,7 +22,7 @@ export default function AdminPage() {
   const auth = useAuthState();
   const [admin, setAdmin] = useState<AdminProfile | null>(null);
   const [adminLoading, setAdminLoading] = useState(firebaseEnabled);
-  const [tab, setTab] = useState<"overview" | "import" | "notes">("overview");
+  const [tab, setTab] = useState<"overview" | "import" | "notes" | "invites">("overview");
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState<ReviewStatus | "all">("all");
 
@@ -50,7 +51,7 @@ export default function AdminPage() {
 
   // 登入守衛：正式環境需管理員登入；示範模式開放預覽
   if (firebaseEnabled && (auth.loading || adminLoading)) return <p className="muted">確認管理員權限中…</p>;
-  if (firebaseEnabled && !auth.user) {
+  if (firebaseEnabled && (!auth.user || auth.user.isAnonymous)) {
     return (
       <div>
         <h1>管理後台</h1>
@@ -91,7 +92,7 @@ export default function AdminPage() {
       </div>
 
       <div className="tabs" style={{ marginTop: 16 }}>
-        {([["overview", "總覽與文章"], ["import", "手動匯入"], ["notes", "評價整理（私人）"]] as const).map(([v, label]) => (
+        {([["overview", "總覽與文章"], ["import", "手動匯入"], ["notes", "評價整理（私人）"], ["invites", "邀請碼"]] as const).map(([v, label]) => (
           <button key={v} className={tab === v ? "tab active" : "tab"} onClick={() => setTab(v)}>{label}</button>
         ))}
       </div>
@@ -101,6 +102,9 @@ export default function AdminPage() {
       )}
       {tab === "notes" && (
         <PrivateNotes courses={data.courses} canEdit={canContent} createdBy={auth.user?.uid ?? "demo"} />
+      )}
+      {tab === "invites" && (
+        <InviteAdmin canEdit={canContent} createdBy={auth.user?.uid ?? "demo"} />
       )}
       {tab === "overview" && (<>
       <h2>檢舉處理（自動隱藏待確認）</h2>
