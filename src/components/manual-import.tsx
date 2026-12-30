@@ -33,8 +33,8 @@ interface ManualImportDraft {
 const fmtScore = (v: number | null) => (v == null ? "—" : v.toFixed(1));
 const parseScoreInput = (v: string): number | null => {
   const n = parseFloat(v);
-  // 外部文章分數可能低於 1（如 0.5/5），匯入允許 0–5
-  return Number.isFinite(n) && n >= 0 && n <= 5 ? Math.round(n * 10) / 10 : null;
+  // 外部文章分數可能低於 1（如 0.5/5），匯入允許 0–5；10/100 分制換算保留兩位小數
+  return Number.isFinite(n) && n >= 0 && n <= 5 ? Math.round(n * 100) / 100 : null;
 };
 
 /** 輸入停頓約 180ms 後才更新，避免每打一字就掃全目錄搜尋。 */
@@ -82,6 +82,28 @@ const DraftCard = memo(function DraftCard({
         <span className="small muted">信心 {Math.round(d.confidence * 100)}%{d.headerHint ? `・${d.headerHint}` : ""}</span>
       </div>
       {d.warnings.map((w) => <p key={w} className="small" style={{ color: "#e67700" }}>⚠ {w}</p>)}
+      {(d.scoreConversions ?? []).map((c) => (
+        <p key={c} className="small muted">↔ {c}（網站統一 5 分制，可手動改下方分數）</p>
+      ))}
+      {(d.unresolvedScores ?? []).map((u) => {
+        const label = { sweet: "甜", cool: "涼", content: "料", push: "推" }[u.field];
+        const denominator = u.value <= 10 ? 10 : 100;
+        const converted = Math.round((u.value / denominator) * 5 * 100) / 100;
+        return (
+          <p key={u.field} className="small" style={{ color: "#c92a2a", fontWeight: 600 }}>
+            ⚠ {label}分數 {u.value} 未寫分母，可能是 {denominator} 分制，確認前不能儲存。
+            <button className="text-btn" onClick={() => onUpdate(index, {
+              [u.field]: converted,
+              unresolvedScores: (d.unresolvedScores ?? []).filter((x) => x.field !== u.field),
+              warnings: d.warnings.filter((w) => !w.startsWith(`${label}分數 ${u.value} 未寫分母`)),
+              scoreConversions: [...(d.scoreConversions ?? []),
+                `${label} 原文 ${u.value}（確認為 ${denominator} 分制）→ 換算 ${converted}`],
+            })}>
+              以 {denominator} 分制換算為 {converted}
+            </button>
+          </p>
+        );
+      })}
       {duplicate && <p className="small" style={{ color: "#c2255c" }}>⚠ 與既有匯入重複（同一來源連結＋課程），儲存時會跳過。</p>}
       <div className="grid2">
         <div>
@@ -98,7 +120,11 @@ const DraftCard = memo(function DraftCard({
           <div key={f}>
             <label>{{ sweet: "甜", cool: "涼", content: "料（內容）", push: "推" }[f]}</label>
             <input inputMode="decimal" value={d[f] ?? ""}
-              onChange={(e) => onUpdate(index, { [f]: parseScoreInput(e.target.value) })} />
+              onChange={(e) => onUpdate(index, {
+                [f]: parseScoreInput(e.target.value),
+                // 手動填了分數就視為已確認，解除該欄位的待確認狀態
+                unresolvedScores: (d.unresolvedScores ?? []).filter((x) => x.field !== f),
+              })} />
           </div>
         ))}
         <div>
@@ -483,6 +509,13 @@ export default function ManualImport({
         semester: typeof x?.semester === "string" ? x.semester : undefined,
         confidence: typeof x?.confidence === "number" ? x.confidence : 0,
         warnings: Array.isArray(x?.warnings) ? x.warnings.filter((w) => typeof w === "string") : [],
+        scoreConversions: Array.isArray(x?.scoreConversions)
+          ? x.scoreConversions.filter((c) => typeof c === "string") : undefined,
+        unresolvedScores: Array.isArray(x?.unresolvedScores)
+          ? x.unresolvedScores.filter((u) =>
+              u && ["sweet", "cool", "content", "push"].includes(u.field) &&
+              typeof u.value === "number")
+          : undefined,
         headerHint: typeof x?.headerHint === "string" ? x.headerHint : "",
         text: typeof x?.text === "string" ? x.text : "",
         courseId: typeof x?.courseId === "string" ? x.courseId : null,
@@ -587,6 +620,18 @@ export default function ManualImport({
 
   async function handleSave() {
     // 先給即時回饋，避免按了像沒反應；任何錯誤都顯示在按鈕旁
+    // 無分母 >5 的分數未確認前擋下儲存，避免把 10 分制的 8 直接存成 8 分被規則拒絕
+    const unresolved = drafts.flatMap((d, i) =>
+      (d.unresolvedScores ?? []).map((u) =>
+        `候選 ${i + 1}「${d.courseName || "未命名"}」${{ sweet: "甜", cool: "涼", content: "料", push: "推" }[u.field]} ${u.value}`));
+    if (unresolved.length) {
+      setSaveMessage({
+        ok: false,
+        text: `有 ${unresolved.length} 筆分數未寫分母待確認（${unresolved.join("；")}），` +
+          "請在候選卡片點一鍵換算，或手動填入 5 分制分數後再儲存。",
+      });
+      return;
+    }
     setSaveMessage({ ok: true, text: "儲存中…" });
     const valid = drafts.filter((d) => (d.courseName ?? "").trim() &&
       (d.sweet != null || d.cool != null || d.push != null || (d.text ?? "").trim()));
@@ -690,6 +735,8 @@ export default function ManualImport({
       <h2>手動匯入外部分數</h2>
       <p className="small muted">
         貼上文章文字，系統截取課程、甜／涼／推分數與每門課的評價內文供你確認。
+        文章是 10 分制或 100 分制（如甜度 8/10、推 85/100）會自動換算成網站的 5 分制並在預覽標示原文；
+        沒寫分母又大於 5 分的會標示待確認，不會亂猜。
         分數（含甜／涼／料／推）會以「外部參考分數」公開，並與站內評價合併計算平均與排行榜（標示來源組成）；
         <b>評價內文只存進後台「評價整理」私人筆記，前台不顯示、一般使用者看不到</b>。
       </p>

@@ -24,6 +24,10 @@ export interface ImportCandidate {
   /** 0–1，依分數完整度與課名是否辨識估計 */
   confidence: number;
   warnings: string[];
+  /** 10/100 分制換算說明，如「甜 原文 8/10 → 換算 4.0」，供預覽核對 */
+  scoreConversions?: string[];
+  /** 無分母且 >5 的分數（如「推薦：8」）：不亂猜，待管理員確認換算或手動改 */
+  unresolvedScores?: { field: ScoreField; value: number }[];
   /** 解析依據的標題行（僅供後台預覽修正，不寫入資料庫） */
   headerHint: string;
   /** 該門課的評價內文段落（標題與分數之後、下一門課之前）；
@@ -65,35 +69,77 @@ export function normalizeText(text: string): string {
 
 interface ScoreHit {
   field: ScoreField;
-  value: number;
+  /** 換算後的 5 分制分數；無分母 >5 待確認時為 null */
+  value: number | null;
   start: number;
   end: number;
+  /** 換算說明，如「原文 8/10 → 換算 4.0」 */
+  conversion?: string;
+  /** 無分母且 >5 的原始值，待管理員確認是否為 10/100 分制 */
+  unresolvedValue?: number;
 }
 
+const FIELD_LABEL: Record<ScoreField, string> = {
+  sweet: "甜", cool: "涼", content: "料", push: "推",
+};
+
+/** 5 分制分數：允許 0–5（如 0.5/5），保留兩位小數（85/100 → 4.25）。 */
 function clampScore(v: number): number | null {
-  if (!Number.isFinite(v) || v <= 0 || v > 5) return null;
-  return Math.round(v * 10) / 10;
+  if (!Number.isFinite(v) || v < 0 || v > 5) return null;
+  return Math.round(v * 100) / 100;
 }
 
 /** 找出所有「標籤 + 分數」：支援 5/5、4.5 分、4.5顆星、★★★★☆、★★★★.5 等寫法。 */
 function findScoreHits(text: string): ScoreHit[] {
   const hits: ScoreHit[] = [];
   for (const { field, pattern } of LABELS) {
-    // 數字型：甜度 5/5、涼:4.5、推薦度5分、推 4.5顆星
+    // 數字型：甜度 5/5、涼:4.5、推薦度5分、推 4.5顆星；
+    // 10/100 分制寫明分母時等比例換算成 5 分制（8/10→4.0、85/100→4.25）；
+    // 「甜 90分」有明確標籤且 >10，視為百分制換算（修課成績 90 分無標籤不抓）；
+    // 無分母且 >5（如推薦：8）不亂猜，標待確認。
     const numRe = new RegExp(
-      `(?:${pattern})\\s*(?:是|為)?\\s*[:：]?\\s*(\\d+(?:\\.\\d+)?)\\s*(?:/\\s*5|分|顆星|星)?`,
+      `(?:${pattern})\\s*(?:是|為)?\\s*[:：]?\\s*(\\d+(?:\\.\\d+)?)\\s*(?:/\\s*(100|10|5)(?!\\d)|(分|顆星|星))?`,
       "g"
     );
     for (const m of text.matchAll(numRe)) {
-      const value = clampScore(parseFloat(m[1]));
-      if (value == null) continue;
-      hits.push({ field, value, start: m.index, end: m.index + m[0].length });
+      const raw = parseFloat(m[1]);
+      const denominator = m[2] ? parseInt(m[2], 10) : null;
+      const suffix = m[3] ?? null;
+      const base = { field, start: m.index, end: m.index + m[0].length };
+      if (denominator != null) {
+        if (raw > denominator) {
+          hits.push({ ...base, value: null, unresolvedValue: raw });
+          continue;
+        }
+        const value = clampScore((raw / denominator) * 5);
+        if (value == null) continue;
+        hits.push({
+          ...base, value,
+          ...(denominator !== 5
+            ? { conversion: `${FIELD_LABEL[field]} 原文 ${m[1]}/${denominator} → 換算 ${value.toFixed(2).replace(/0$/, "")}` }
+            : {}),
+        });
+      } else if (suffix === "分" && raw > 10 && raw <= 100) {
+        const value = clampScore((raw / 100) * 5);
+        if (value == null) continue;
+        hits.push({
+          ...base, value,
+          conversion: `${FIELD_LABEL[field]} 原文 ${m[1]}分（百分制）→ 換算 ${value.toFixed(2).replace(/0$/, "")}`,
+        });
+      } else if (raw > 5) {
+        // 無分母 >5：可能是 10 分制，也可能寫錯，交管理員確認，不直接存
+        if (raw <= 100) hits.push({ ...base, value: null, unresolvedValue: raw });
+      } else {
+        const value = clampScore(raw);
+        if (value == null) continue;
+        hits.push({ ...base, value });
+      }
     }
     // 星號型：甜度 ★★★★★、涼 ★★★★☆、推薦 ★★★★.5
     const starRe = new RegExp(`(?:${pattern})\\s*[:：]?\\s*([★☆]{1,5}(?:\\.5)?)`, "g");
     for (const m of text.matchAll(starRe)) {
       const filled = (m[1].match(/★/g) ?? []).length;
-      const value = clampScore(filled + (m[1].includes(".5") ? 0.5 : 0));
+      const value = filled === 0 && !m[1].includes(".5") ? null : clampScore(filled + (m[1].includes(".5") ? 0.5 : 0));
       if (value == null) continue;
       hits.push({ field, value, start: m.index, end: m.index + m[0].length });
     }
@@ -101,7 +147,7 @@ function findScoreHits(text: string): ScoreHit[] {
   // 無標籤、單獨一行的星號視為推薦程度，如「★★★★☆」
   for (const m of text.matchAll(/(?:^|\n)[ \t]*([★☆]{2,5}(?:\.5)?)[ \t]*(?=\n|$)/g)) {
     const filled = (m[1].match(/★/g) ?? []).length;
-    const value = clampScore(filled + (m[1].includes(".5") ? 0.5 : 0));
+    const value = filled === 0 && !m[1].includes(".5") ? null : clampScore(filled + (m[1].includes(".5") ? 0.5 : 0));
     if (value == null) continue;
     const start = m.index + m[0].indexOf(m[1]);
     hits.push({ field: "push", value, start, end: start + m[1].length });
@@ -339,7 +385,15 @@ export function parseManualImport(raw: string): ImportCandidate[] {
     const bodyEnd = i + 1 < bounds.length ? bounds[i + 1].headerAbs : text.length;
     const bodyText = cleanBodyText(text.slice(end, Math.max(end, bodyEnd)));
     const scores: Record<ScoreField, number | null> = { sweet: null, cool: null, push: null, content: null };
-    for (const h of cluster) scores[h.field] = h.value;
+    const scoreConversions: string[] = [];
+    const unresolvedScores: { field: ScoreField; value: number }[] = [];
+    for (const h of cluster) {
+      if (h.value != null) scores[h.field] = h.value;
+      if (h.conversion) scoreConversions.push(h.conversion);
+      if (h.unresolvedValue != null) {
+        unresolvedScores.push({ field: h.field, value: h.unresolvedValue });
+      }
+    }
 
     // 「課名 老師」寫法被猜反時修正：課名含「老師」而老師欄沒有 → 互換
     if (/老師|教授/.test(guess.courseName) && guess.teacher && !/老師|教授/.test(guess.teacher)) {
@@ -353,9 +407,14 @@ export function parseManualImport(raw: string): ImportCandidate[] {
     else if (/^[\u4e00-\u9fff](、[\u4e00-\u9fff])*$/.test(guess.teacher)) {
       warnings.push("文章只寫老師姓氏，請確認對應課程的老師全名");
     }
+    for (const u of unresolvedScores) {
+      warnings.push(
+        `${FIELD_LABEL[u.field]}分數 ${u.value} 未寫分母，可能是 ${u.value <= 10 ? "10" : "100"} 分制，請確認換算或手動修改後才能儲存`
+      );
+    }
     const missing = (["sweet", "cool", "push"] as ScoreField[])
-      .filter((f) => scores[f] == null)
-      .map((f) => ({ sweet: "甜", cool: "涼", push: "推", content: "料" }[f]));
+      .filter((f) => scores[f] == null && !unresolvedScores.some((u) => u.field === f))
+      .map((f) => FIELD_LABEL[f]);
     if (missing.length) warnings.push(`缺${missing.join("、")}分數`);
 
     const filled = 3 - missing.length;
@@ -363,7 +422,11 @@ export function parseManualImport(raw: string): ImportCandidate[] {
       1,
       filled * 0.25 + (guess.courseName ? 0.2 : 0) + (guess.teacher ? 0.05 : 0)
     );
-    candidates.push({ ...guess, ...scores, text: bodyText, confidence, warnings });
+    candidates.push({
+      ...guess, ...scores, text: bodyText, confidence, warnings,
+      ...(scoreConversions.length ? { scoreConversions } : {}),
+      ...(unresolvedScores.length ? { unresolvedScores } : {}),
+    });
   }
   return candidates;
 }

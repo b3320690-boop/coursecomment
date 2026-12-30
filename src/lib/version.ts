@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.2.5";
+export const APP_VERSION = "1.2.6";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.2.6",
+    date: "2026-12-30",
+    title: "匯入支援 10 分制自動換算",
+    items: [
+      "後台手動匯入支援 10 分制與 100 分制文章（如甜度 8/10、推 85/100），自動等比例換算成網站統一的 5 分制，預覽會標示原文與換算結果供核對。",
+      "分數沒寫分母又大於 5 分時不會亂猜，會標示待管理員確認換算或手動修改，確認前不能儲存。",
+    ],
+  },
   {
     version: "1.2.5",
     date: "2026-12-30",
