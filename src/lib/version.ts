@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.1.0";
+export const APP_VERSION = "1.1.1";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,16 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.1.1",
+    date: "2026-12-30",
+    title: "同課不同班別合併",
+    items: [
+      "同一門課不同班別（課號不同、課名和老師相同）合併成一門顯示，評價集中在一起，不再被拆成好幾筆看似重複的課程。",
+      "不同老師仍然分開計算；合併後課程頁會列出所有班別課號與開課學期。",
+      "之前收藏、評分過的課程不受影響，舊連結也會自動對應到合併後的課程。",
+    ],
+  },
   {
     version: "1.1.0",
     date: "2026-12-30",

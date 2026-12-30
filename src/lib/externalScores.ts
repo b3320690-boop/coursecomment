@@ -2,6 +2,7 @@
 import type { ExternalScore, ExternalScoreStatus } from "./types";
 import { getDb, firebaseEnabled } from "./firebase";
 import { externalScoreKey } from "./manualImport";
+import { ensureCourseAliases, resolveCourseId, courseIdVariants } from "./catalogAliases";
 
 /**
  * 外部參考分數資料層（管理員手動匯入）。
@@ -23,26 +24,36 @@ function writeLocal(list: ExternalScore[]) {
 
 /** 後台清單：全部（含 hidden/pending），新到舊。 */
 export async function loadExternalScores(): Promise<ExternalScore[]> {
-  if (!firebaseEnabled) return readLocal().sort((a, b) => b.createdAt - a.createdAt);
+  await ensureCourseAliases();
+  const norm = (list: ExternalScore[]) => list.map((s) => ({ ...s, courseId: resolveCourseId(s.courseId) }));
+  if (!firebaseEnabled) return norm(readLocal()).sort((a, b) => b.createdAt - a.createdAt);
   const { collection, getDocs, query, orderBy, limit } = await import("firebase/firestore");
   const snap = await getDocs(
     query(collection(getDb()!, "externalScores"), orderBy("createdAt", "desc"), limit(500))
   );
-  return snap.docs.map((d) => ({ ...(d.data() as ExternalScore), id: d.id }));
+  return norm(snap.docs.map((d) => ({ ...(d.data() as ExternalScore), id: d.id })));
 }
 
 /** 課程頁：只讀該課程 active 的外部參考分數。 */
 export async function loadExternalScoresForCourse(courseId: string): Promise<ExternalScore[]> {
+  await ensureCourseAliases();
+  // 合併前存的外部參考分數可能用舊班別 id，canonical 與所有舊 id 一起查
+  const variants = courseIdVariants(courseId);
   if (!firebaseEnabled) {
-    return readLocal().filter((s) => s.courseId === courseId && s.status === "active");
+    return readLocal().filter((s) => s.courseId != null && variants.includes(s.courseId) && s.status === "active");
   }
   const { collection, getDocs, query, where } = await import("firebase/firestore");
-  const snap = await getDocs(query(
-    collection(getDb()!, "externalScores"),
-    where("courseId", "==", courseId),
-    where("status", "==", "active")
-  ));
-  return snap.docs.map((d) => ({ ...(d.data() as ExternalScore), id: d.id }));
+  const db = getDb()!;
+  const out: ExternalScore[] = [];
+  for (let i = 0; i < variants.length; i += 10) {
+    const snap = await getDocs(query(
+      collection(db, "externalScores"),
+      where("courseId", "in", variants.slice(i, i + 10)),
+      where("status", "==", "active")
+    ));
+    out.push(...snap.docs.map((d) => ({ ...(d.data() as ExternalScore), id: d.id })));
+  }
+  return out;
 }
 
 export interface SaveExternalResult {

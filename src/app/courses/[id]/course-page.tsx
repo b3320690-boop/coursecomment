@@ -12,8 +12,10 @@ import { usePathParam } from "@/lib/routeParam";
 const PAGE = 10;
 
 export default function CoursePage() {
-  const courseId = usePathParam(1) ?? "";
+  const rawCourseId = usePathParam(1) ?? "";
   const data = useAppData();
+  // 舊連結（合併前班別 id）解析到合併後的課程
+  const courseId = data.resolveCourseId(rawCourseId) ?? rawCourseId;
   const [shown, setShown] = useState(PAGE);
   const course = data.courses.find((c) => c.id === courseId);
   const reviews = data.reviews
@@ -54,7 +56,7 @@ export default function CoursePage() {
       <details>
         <summary>課程資訊</summary>
         <p className="small">
-          課號 {course.courseNo}・{course.credit ?? "—"} 學分・{course.compulsory ? "必修" : "選修"}
+          課號 {course.courseNos?.join("、") ?? course.courseNo}・{course.credit ?? "—"} 學分・{course.compulsory ? "必修" : "選修"}
           {course.semesters?.length ? <>・開課學期 {course.semesters.join("、")}</> : course.semester && <>・學期 {course.semester}</>}
           {course.room && <>・教室 {course.room}</>}
           {course.english && <>・英語授課</>}

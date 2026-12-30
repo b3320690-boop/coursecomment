@@ -5,6 +5,7 @@ import { SAMPLE_COURSES, SAMPLE_REVIEWS } from "./seed";
 import { getDb, firebaseEnabled } from "./firebase";
 import { REPORT_HIDE_THRESHOLD } from "./types";
 import { checkClientRateLimit } from "./ratelimit";
+import { setCourseAliases, resolveCourseId, ensureCourseAliases, type CourseAliases } from "./catalogAliases";
 
 const LS = { reviews: "hkt-reviews-v1", device: "hkt-device", likes: "hkt-likes", favs: "hkt-favs", reports: "hkt-reports" };
 const read = <T,>(k: string, fallback: T): T => {
@@ -27,6 +28,8 @@ export interface AppData {
   device: string;
   loading: boolean;
   catalogSource: "api" | "sample";
+  aliases: CourseAliases;
+  resolveCourseId: (id: string | null | undefined) => string | null;
   refresh: () => void;
 }
 
@@ -39,23 +42,30 @@ export function useAppData(): AppData {
   const [device, setDevice] = useState("");
   const [loading, setLoading] = useState(true);
   const [catalogSource, setCatalogSource] = useState<"api" | "sample">("sample");
+  const [aliases, setAliases] = useState<CourseAliases>({});
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
     (async () => {
       setDevice(deviceId());
       setLikes(new Set(read<string[]>(LS.likes, [])));
-      setFavs(new Set(read<string[]>(LS.favs, [])));
       setReports(new Set(read<string[]>(LS.reports, [])));
       // 課程目錄：靜態 JSON（CDN 快取），不耗 Firestore 讀取
       try {
         // no-cache：每次向伺服器確認版本（ETag 未變回 304），部署新目錄後重新整理就拿到新的
         const res = await fetch("/data/catalog.json", { cache: "no-cache" });
         if (res.ok) {
-          const data = (await res.json()) as { courses?: Course[] };
+          const data = (await res.json()) as { courses?: Course[]; aliases?: CourseAliases };
+          setCourseAliases(data.aliases);
+          setAliases(data.aliases ?? {});
           if (data.courses?.length) { setCourses(data.courses); setCatalogSource("api"); }
         }
       } catch { /* 使用範例目錄 */ }
+      // 收藏若存的是合併前的舊 courseId，解析成合併後 id 並寫回裝置
+      const rawFavs = read<string[]>(LS.favs, []);
+      const resolvedFavs = [...new Set(rawFavs.map((id) => resolveCourseId(id) ?? id))];
+      if (resolvedFavs.join() !== rawFavs.join()) write(LS.favs, resolvedFavs);
+      setFavs(new Set(resolvedFavs));
       // 免費版：首頁/排行榜/平均分一律由前端用 reviews 即時計算，
       // 不依賴 Cloud Function 重建的快照（Spark 無 Functions）。
       if (firebaseEnabled) {
@@ -69,15 +79,15 @@ export function useAppData(): AppData {
           orderBy("createdAt", "desc"),
           limit(500),
         ));
-        setReviews(snap.docs.map((d) => ({ ...(d.data() as Review), id: d.id })));
+        setReviews(snap.docs.map((d) => { const r = { ...(d.data() as Review), id: d.id }; return { ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId }; }));
       } else {
-        setReviews(read<Review[]>(LS.reviews, SAMPLE_REVIEWS));
+        setReviews(read<Review[]>(LS.reviews, SAMPLE_REVIEWS).map((r) => ({ ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId })));
       }
       setLoading(false);
     })();
   }, [tick]);
 
-  return { courses, reviews, likes, favs, reports, device, loading, catalogSource, refresh: useCallback(() => setTick((t) => t + 1), []) };
+  return { courses, reviews, likes, favs, reports, device, loading, catalogSource, aliases, resolveCourseId, refresh: useCallback(() => setTick((t) => t + 1), []) };
 }
 
 function saveLocalReviews(reviews: Review[]) { write(LS.reviews, reviews); }
@@ -164,10 +174,11 @@ export async function reportReview(review: Review, all: Review[], reason: string
 /** 管理後台專用：讀全部狀態的評價（含 hidden/removed）。
  * firestore.rules 只允許管理員這樣讀；非管理員呼叫會被拒絕，回傳空陣列。 */
 export async function loadAllReviewsForAdmin(): Promise<Review[]> {
-  if (!firebaseEnabled) return read<Review[]>(LS.reviews, SAMPLE_REVIEWS);
+  await ensureCourseAliases();
+  if (!firebaseEnabled) return read<Review[]>(LS.reviews, SAMPLE_REVIEWS).map((r) => ({ ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId }));
   const { collection, getDocs, query, orderBy, limit } = await import("firebase/firestore");
   try {
     const snap = await getDocs(query(collection(getDb()!, "reviews"), orderBy("createdAt", "desc"), limit(500)));
-    return snap.docs.map((d) => ({ ...(d.data() as Review), id: d.id }));
+    return snap.docs.map((d) => { const r = { ...(d.data() as Review), id: d.id }; return { ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId }; });
   } catch { return []; }
 }

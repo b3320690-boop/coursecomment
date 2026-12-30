@@ -1,7 +1,8 @@
 export interface Course {
-  id: string; // dept|courseNo|teacher 聚合鍵
+  id: string; // 代表班別的舊 id（dept|courseNo|teacher）；同課不同班別已合併，舊 id 見 catalog aliases
   dept: string;
-  courseNo: string;
+  courseNo: string; // 代表課號（最近學期班別）
+  courseNos?: string[]; // 合併的所有班別課號（只有一個時省略）
   nameZh: string;
   nameEn?: string;
   teacher: string;

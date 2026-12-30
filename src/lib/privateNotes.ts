@@ -2,6 +2,7 @@
 import type { PrivateNote } from "./types";
 import { getDb, firebaseEnabled } from "./firebase";
 import { externalScoreKey } from "./manualImport";
+import { ensureCourseAliases, resolveCourseId } from "./catalogAliases";
 
 /**
  * 管理員私人評價整理資料層。
@@ -23,12 +24,14 @@ function writeLocal(list: PrivateNote[]) {
 
 /** 後台清單：全部私人筆記，新到舊。 */
 export async function loadPrivateNotes(): Promise<PrivateNote[]> {
-  if (!firebaseEnabled) return readLocal().sort((a, b) => b.createdAt - a.createdAt);
+  await ensureCourseAliases();
+  const norm = (list: PrivateNote[]) => list.map((n) => ({ ...n, courseId: resolveCourseId(n.courseId) }));
+  if (!firebaseEnabled) return norm(readLocal()).sort((a, b) => b.createdAt - a.createdAt);
   const { collection, getDocs, query, orderBy, limit } = await import("firebase/firestore");
   const snap = await getDocs(
     query(collection(getDb()!, "privateNotes"), orderBy("createdAt", "desc"), limit(1000))
   );
-  return snap.docs.map((d) => ({ ...(d.data() as PrivateNote), id: d.id }));
+  return norm(snap.docs.map((d) => ({ ...(d.data() as PrivateNote), id: d.id })));
 }
 
 export interface SaveNotesResult {

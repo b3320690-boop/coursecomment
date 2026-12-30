@@ -59,7 +59,7 @@ function PostForm() {
       setGrading(editing.grading ?? ""); setSuitableFor(editing.suitableFor ?? "");
       setTags(editing.tags.join(" ")); setChecks(editing.checks);
     } else if (params.get("course")) {
-      setCourse(data.courses.find((c) => c.id === params.get("course")) ?? null);
+      setCourse(data.courses.find((c) => c.id === data.resolveCourseId(params.get("course"))) ?? null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.loading]);
