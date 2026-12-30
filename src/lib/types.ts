@@ -175,6 +175,8 @@ export interface PrivateNote {
   semester?: string;
   sourceUrl?: string;
   fingerprint?: string; // 內容指紋（無來源連結時判重）
+  /** true = 僅管理員本人看（無分數私人心得或手動勾選），邀請碼成員也讀不到（rules 把關） */
+  adminOnly?: boolean;
   sourceLabel: string;
   createdBy: string; // 管理員 uid 或 demo
   createdAt: number;

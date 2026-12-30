@@ -65,7 +65,7 @@ export function useInviteNotes(): InviteNotes {
   useEffect(() => {
     if (!allowed) { setNotes([]); setLoadError(null); return; }
     let cancelled = false;
-    loadPrivateNotesCached()
+    loadPrivateNotesCached(access.status === "admin" ? "admin" : "invite")
       .then((list) => { if (!cancelled) { setNotes(list); setLoadError(null); } })
       .catch((e) => {
         if (cancelled) return;
@@ -76,7 +76,7 @@ export function useInviteNotes(): InviteNotes {
           : null);
       });
     return () => { cancelled = true; };
-  }, [allowed, access.code]);
+  }, [allowed, access.code, access.status]);
 
   const notesByCourse = useMemo(() => {
     const map = new Map<string, PrivateNote[]>();

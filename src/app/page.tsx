@@ -91,7 +91,9 @@ export default function Home() {
           </p>
           {item.kind === "external" ? (
             <ReviewCard r={item.r} liked={false} reported={false} onLike={() => {}} onReport={() => {}}
-              source={{ label: item.n.sourceLabel, url: item.n.sourceUrl, semester: item.n.semester }} />
+              source={{ label: item.n.sourceLabel, url: item.n.sourceUrl, semester: item.n.semester,
+            noScore: item.n.sweet == null && item.n.cool == null && (item.n.content ?? null) == null && item.n.push == null,
+            adminOnly: item.n.adminOnly === true }} />
           ) : (
             <ReviewCard r={item.r} liked={data.likes.has(item.r.id)} reported={data.reports.has(item.r.id)}
               onLike={async () => { await toggleLike(item.r, data.reviews, data.likes.has(item.r.id)); data.refresh(); }}

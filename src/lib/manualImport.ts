@@ -32,6 +32,8 @@ export interface ImportCandidate {
   unresolvedScores?: { field: ScoreField; value: number }[];
   /** 推分由系統以甜/涼/料平均自動計算（原文未寫）；管理員手動改推分後設為 false，不再自動覆蓋 */
   pushAuto?: boolean;
+  /** 私人心得（無分數或管理員勾選僅自己看）：只存 privateNotes、不存公開分數，邀請成員也看不到 */
+  adminOnly?: boolean;
   /** 解析依據的標題行（僅供後台預覽修正，不寫入資料庫） */
   headerHint: string;
   /** 該門課的評價內文段落（標題與分數之後、下一門課之前）；
@@ -455,6 +457,86 @@ function cleanBodyText(rawBody: string): string {
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 8000);
 }
 
+
+/**
+ * 斜線標題行：「114-1/運動與健康：體適能/曹德弘/A」
+ * 「114-1/和諧溝通與衝突解決/陳利銘/社/A-」（多一個分類段：社/醫/博雅4）
+ * 「114-2/中醫暨整合醫學/陳貞吟、謝孟倉、張嘉祐/醫/A+」
+ * 這類文章常完全沒有甜涼料推分數，只有成績與心得，屬私人心得。
+ */
+function parseSlashHeader(line: string): Omit<CourseGuess, "headerStart"> | null {
+  const parts = line.split("/").map((x) => x.trim());
+  if (parts.length < 4 || parts.length > 5) return null;
+  const sem = parts[0].match(/^(\d{3})-([123])$/);
+  if (!sem) return null;
+  const grade = normalizeGrade(parts[parts.length - 1]);
+  if (!grade) return null;
+  const courseName = parts[1];
+  const teacher = parts[2];
+  if (!courseName || courseName.length > 40 || !looksLikeTeacher(teacher)) return null;
+  // 5 段時第 4 段是分類（社/醫/博雅4/博雅1 等短標記），不混進課名或老師
+  if (parts.length === 5 && parts[3].length > 6) return null;
+  return { courseName, teacher, semester: `${sem[1]}${sem[2]}`, grade, headerHint: line };
+}
+
+/** 斜線標題格式整篇解析：每門標題行到下一門標題行（或分類標題/文末）為一段。 */
+function parseSlashArticle(text: string): ImportCandidate[] | null {
+  const lines = text.split("\n");
+  const starts: { line: number; offset: number; guess: Omit<CourseGuess, "headerStart"> }[] = [];
+  let offset = 0;
+  lines.forEach((raw, i) => {
+    const guess = parseSlashHeader(normalizeText(raw).trim());
+    if (guess) starts.push({ line: i, offset, guess });
+    offset += raw.length + 1;
+  });
+  if (!starts.length) return null;
+  return starts.map((st, idx) => {
+    const segEnd = idx + 1 < starts.length ? starts[idx + 1].offset : text.length;
+    const segment = text.slice(st.offset, segEnd);
+    const nl = segment.indexOf("\n");
+    const body = nl >= 0 ? segment.slice(nl + 1) : "";
+    // 段內若有標籤分數一併擷取；沒有就是無分數私人心得
+    const scores: Record<ScoreField, number | null> = { sweet: null, cool: null, push: null, content: null };
+    const scoreConversions: string[] = [];
+    const unresolvedScores: { field: ScoreField; value: number }[] = [];
+    for (const h of findScoreHits(body)) {
+      if (h.value != null && scores[h.field] == null) scores[h.field] = h.value;
+      if (h.conversion) scoreConversions.push(h.conversion);
+      if (h.unresolvedValue != null && !unresolvedScores.some((u) => u.field === h.field)) {
+        unresolvedScores.push({ field: h.field, value: h.unresolvedValue });
+      }
+    }
+    let pushAuto = false;
+    if (scores.push == null && !unresolvedScores.some((u) => u.field === "push")) {
+      const auto = computeAutoPush(scores.sweet, scores.cool, scores.content);
+      if (auto != null) { scores.push = auto; pushAuto = true; }
+    }
+    const hasScore = scores.sweet != null || scores.cool != null ||
+      scores.content != null || scores.push != null;
+    const warnings: string[] = [];
+    for (const u of unresolvedScores) {
+      warnings.push(`${FIELD_LABEL[u.field]}分數 ${u.value} 未寫分母，可能是 ${u.value <= 10 ? "10" : "100"} 分制，請確認換算或手動修改後才能儲存`);
+    }
+    if (hasScore) {
+      const missing = (["sweet", "cool", "push"] as ScoreField[])
+        .filter((f) => scores[f] == null && !unresolvedScores.some((u) => u.field === f))
+        .map((f) => FIELD_LABEL[f]);
+      if (missing.length) warnings.push(`缺${missing.join("、")}分數`);
+    }
+    return {
+      ...st.guess, ...scores,
+      text: cleanBodyText(body),
+      confidence: hasScore ? 0.9 : 0.85,
+      warnings,
+      ...(scoreConversions.length ? { scoreConversions } : {}),
+      ...(unresolvedScores.length ? { unresolvedScores } : {}),
+      ...(pushAuto ? { pushAuto } : {}),
+      // 無分數自動標私人心得：只存 privateNotes，僅管理員看
+      ...(!hasScore && !unresolvedScores.length ? { adminOnly: true } : {}),
+    };
+  });
+}
+
 /**
  * 解析貼上文字，輸出候選清單（一篇多課會拆成多筆）。
  * 回傳課名/老師/分數與該門課的評價內文（text，僅供管理員私人整理）；
@@ -463,6 +545,8 @@ function cleanBodyText(rawBody: string): string {
 export function parseManualImport(raw: string): ImportCandidate[] {
   const text = normalizeText(raw ?? "");
   if (!text.trim()) return [];
+  const slash = parseSlashArticle(text);
+  if (slash) return slash;
   const clusters = clusterHits(findScoreHits(text));
 
   if (clusters.length === 0) {
@@ -478,7 +562,7 @@ export function parseManualImport(raw: string): ImportCandidate[] {
       ...rest, grade: rest.grade ?? extractGrade(text),
       sweet: null, cool: null, push: null, content: null,
       text: nl >= 0 ? cleanBodyText(afterHeader.slice(nl + 1)) : "",
-      confidence: 0.2, warnings: ["未辨識到任何分數，請手動填寫或確認格式"],
+      confidence: 0.5, adminOnly: true, warnings: [],
     }];
   }
 

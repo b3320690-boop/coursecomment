@@ -109,7 +109,7 @@ const CHECK_LABELS: [keyof Review["checks"], string][] = [
 export function ReviewCard({ r, liked, reported, onLike, onReport, source }: {
   r: Review; liked: boolean; reported: boolean; onLike: () => void; onReport: () => void;
   /** 外部匯入心得（邀請限定）：同卡片樣式混入評價串，只多一行來源小字、無按讚檢舉 */
-  source?: { label: string; url?: string; semester?: string };
+  source?: { label: string; url?: string; semester?: string; noScore?: boolean; adminOnly?: boolean };
 }) {
   return (
     <article className="card">
@@ -119,9 +119,13 @@ export function ReviewCard({ r, liked, reported, onLike, onReport, source }: {
       </div>
       {r.isDemo && <div className="demo-tag">示範評價（非真實評價）</div>}
       <div className="row wrap gap">
-        <span className="badge big" style={{ color: SCORE_META.push.color, borderColor: SCORE_META.push.color }}>
-          推 {r.push.toFixed(1)}
-        </span>
+        {source?.noScore ? (
+          <span className="badge big">無分數・私人心得{source.adminOnly ? "（僅自己看）" : ""}</span>
+        ) : (
+          <span className="badge big" style={{ color: SCORE_META.push.color, borderColor: SCORE_META.push.color }}>
+            推 {r.push.toFixed(1)}
+          </span>
+        )}
         {(["sweet", "easy", "content"] as const).map((k) =>
           r[k] != null ? (
             <span key={k} className="badge" style={{ color: SCORE_META[k].color, borderColor: SCORE_META[k].color }}>
@@ -129,7 +133,9 @@ export function ReviewCard({ r, liked, reported, onLike, onReport, source }: {
             </span>
           ) : null
         )}
-        <span className="muted small">推分來源：{r.pushSource === "system" ? "系統平均" : "作者自填"}</span>
+        {!source?.noScore && (
+          <span className="muted small">推分來源：{r.pushSource === "system" ? "系統平均" : "作者自填"}</span>
+        )}
         {r.grade && r.grade !== "其他/不透露" && (
           <span className="badge">修課成績 {r.grade}</span>
         )}

@@ -4,8 +4,8 @@ import { deptLabel, GRADE_OPTIONS, type Course, ExternalScore, PrivateNote } fro
 import {
   loadPrivateNotes, addPrivateNote, updatePrivateNote, deletePrivateNote,
 } from "@/lib/privateNotes";
-import { buildCourseIndex, searchCourses } from "@/lib/manualImport";
-import { loadExternalScores, updateExternalScore } from "@/lib/externalScores";
+import { buildCourseIndex, searchCourses, computeAutoPush, contentFingerprint } from "@/lib/manualImport";
+import { loadExternalScores, updateExternalScore, saveExternalScores, setExternalScoreStatus } from "@/lib/externalScores";
 import { findMatchingScores, syncPatch, resolveEditedStatus } from "@/lib/importSync";
 
 /** 輸入停頓約 180ms 後才更新，避免每打一字就掃全目錄搜尋。 */
@@ -36,7 +36,7 @@ function GradeSelect({ value, onChange }: {
 
 const parseScoreInput = (v: string): number | null => {
   const n = parseFloat(v);
-  return Number.isFinite(n) && n >= 1 && n <= 5 ? Math.round(n * 10) / 10 : null;
+  return Number.isFinite(n) && n >= 0 && n <= 5 ? Math.round(n * 100) / 100 : null;
 };
 
 interface CourseGroup {
@@ -84,6 +84,8 @@ export default function PrivateNotes({
   const [editSourceUrl, setEditSourceUrl] = useState("");
   const [editSourceLabel, setEditSourceLabel] = useState("");
   const [editGrade, setEditGrade] = useState<string | undefined>(undefined);
+  const [editAdminOnly, setEditAdminOnly] = useState(false);
+  const [addAdminOnly, setAddAdminOnly] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function reload() {
@@ -96,14 +98,40 @@ export default function PrivateNotes({
   /** 編輯/改對應後同步公開分數（配對用編輯前的值；配不到或多筆不亂改，回傳說明文字）。 */
   async function syncToExternal(
     before: PrivateNote,
-    fields: Parameters<typeof syncPatch>[0]
+    fields: Parameters<typeof syncPatch>[0],
+    adminOnly: boolean
   ): Promise<string> {
     const matched = findMatchingScores(before, scores);
-    if (matched.length === 0) return "";
+    const hasScore = fields.sweet != null || fields.cool != null ||
+      fields.content != null || fields.push != null;
     if (matched.length > 1) {
       return `注意：配到 ${matched.length} 筆公開分數，未自動同步，請到手動匯入清單確認。`;
     }
+    if (matched.length === 0) {
+      // 無分數私人心得補上分數且取消僅自己看 → 轉為一般匯入紀錄公開計分
+      if (!adminOnly && hasScore) {
+        const push = fields.push ?? computeAutoPush(fields.sweet, fields.cool, fields.content ?? null);
+        const r = await saveExternalScores([{
+          ...syncPatch({ ...fields, push }),
+          pushAuto: fields.push == null,
+          fingerprint: before.fingerprint ?? contentFingerprint({ ...fields, push, text: before.text }),
+          status: fields.courseId ? "active" : "pending",
+          createdBy,
+        }], scores);
+        if (r.saved.length) {
+          return fields.courseId
+            ? "已補分數並轉為公開匯入紀錄，計入平均與排行榜。"
+            : "已補分數轉為匯入紀錄（待對應課程，補對應後公開）。";
+        }
+        return "公開分數建立時被判定同來源重複，未新增，請到手動匯入清單確認。";
+      }
+      return "";
+    }
     const target = matched[0];
+    if (adminOnly || !hasScore) {
+      if (target.status !== "hidden") await setExternalScoreStatus(target.id, "hidden", scores);
+      return "公開分數已隱藏，不再計入平均（僅自己看）。";
+    }
     const status = resolveEditedStatus(target.status, target.status, fields.courseId);
     await updateExternalScore(target.id, { ...syncPatch(fields), status }, scores);
     return status === "active" && target.status !== "active"
@@ -150,10 +178,12 @@ export default function PrivateNotes({
       await addPrivateNote({
         courseId: course.id, courseName: course.nameZh, teacher: course.teacher,
         ...addScores, grade: addGrade, text: addText.trim(),
+        adminOnly: addAdminOnly ||
+          (addScores.sweet == null && addScores.cool == null && addScores.content == null && addScores.push == null),
         sourceUrl: addSourceUrl.trim() || undefined, sourceLabel: "手動筆記", createdBy,
       });
       setAddText(""); setAddSourceUrl(""); setAddGrade(undefined);
-      setAddScores({ sweet: null, cool: null, content: null, push: null });
+      setAddScores({ sweet: null, cool: null, content: null, push: null }); setAddAdminOnly(false);
       setMessage("已新增一筆私人筆記。");
       setSelectedKey(course.id);
       await reload();
@@ -171,8 +201,11 @@ export default function PrivateNotes({
         sourceUrl: editSourceUrl.trim() || undefined,
         sourceLabel: editSourceLabel.trim() || "外部來源",
       };
-      await updatePrivateNote(n.id, { text: editText.trim(), ...fields }, notes);
-      const syncText = await syncToExternal(n, fields);
+      const noScore = editScores.sweet == null && editScores.cool == null &&
+        editScores.content == null && editScores.push == null;
+      const adminOnly = editAdminOnly || noScore;
+      await updatePrivateNote(n.id, { text: editText.trim(), ...fields, adminOnly }, notes);
+      const syncText = await syncToExternal(n, fields, adminOnly);
       setEditingId(null);
       setMessage(`已儲存修改。${syncText}`);
       await reload();
@@ -195,7 +228,7 @@ export default function PrivateNotes({
       await updatePrivateNote(n.id, {
         courseId: course.id, courseName: course.nameZh, teacher: course.teacher,
       }, notes);
-      const syncText = await syncToExternal(n, fields);
+      const syncText = await syncToExternal(n, fields, n.adminOnly === true);
       setReassignSearch("");
       setMessage(`已對應到「${course.nameZh}・${course.teacher}」。${syncText}`);
       setSelectedKey(course.id);
@@ -210,7 +243,7 @@ export default function PrivateNotes({
     <div>
       <h2>評價整理（私人）</h2>
       <p className="small muted">
-        手動匯入的評價內文依課程整理在這裡，<b>只有管理員看得到，前台不顯示</b>。
+        手動匯入的評價內文依課程整理在這裡。一般心得邀請碼成員可在課程頁看到；<b>標「僅自己看」與無分數私人心得只有管理員看得到</b>。
         共 {notes.length} 筆、{groups.length} 門課。
       </p>
       {message && <p className="small">{message}</p>}
@@ -246,6 +279,13 @@ export default function PrivateNotes({
             <GradeSelect value={addGrade} onChange={setAddGrade} />
           </div>
         </div>
+        <p className="small">
+          <label style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+            <input type="checkbox" style={{ width: "auto" }} checked={addAdminOnly}
+              onChange={(e) => setAddAdminOnly(e.target.checked)} />
+            僅自己看（邀請碼成員也看不到；無分數自動僅自己看）
+          </label>
+        </p>
         <label>評價內容</label>
         <textarea rows={4} value={addText} onChange={(e) => setAddText(e.target.value)}
           placeholder="寫下這門課的評價整理…" />
@@ -289,6 +329,8 @@ export default function PrivateNotes({
                   <div className="small muted">
                     甜 {fmtScore(n.sweet)}・涼 {fmtScore(n.cool)}・料 {fmtScore(n.content ?? null)}・推 {fmtScore(n.push)}
                     {n.grade ? `・修課成績 ${n.grade}` : ""}
+                    {n.adminOnly ? "・僅自己看" : ""}
+                    {n.sweet == null && n.cool == null && (n.content ?? null) == null && n.push == null ? "・無分數私人心得" : ""}
                     {n.semester ? `・${n.semester}` : ""}・{fmtDate(n.createdAt)}
                     ・來源：{n.sourceLabel}
                     {n.sourceUrl && (
@@ -322,6 +364,16 @@ export default function PrivateNotes({
                       </div>
                       <label>來源連結</label>
                       <input value={editSourceUrl} onChange={(e) => setEditSourceUrl(e.target.value)} placeholder="https://…" />
+                      <p className="small">
+                        <label style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+                          <input type="checkbox" style={{ width: "auto" }}
+                            checked={editAdminOnly ||
+                              (editScores.sweet == null && editScores.cool == null && editScores.content == null && editScores.push == null)}
+                            disabled={editScores.sweet == null && editScores.cool == null && editScores.content == null && editScores.push == null}
+                            onChange={(e) => setEditAdminOnly(e.target.checked)} />
+                          僅自己看（邀請碼成員也看不到；補上分數並取消勾選會轉為公開匯入紀錄）
+                        </label>
+                      </p>
                       <textarea rows={6} value={editText} onChange={(e) => setEditText(e.target.value)} />
                       <div className="row gap wrap">
                         <button className="btn" disabled={!canEdit || busy} onClick={() => handleSaveEdit(n)}>
@@ -342,6 +394,7 @@ export default function PrivateNotes({
                             setEditSourceUrl(n.sourceUrl ?? "");
                             setEditSourceLabel(n.sourceLabel);
                             setEditGrade(n.grade);
+                            setEditAdminOnly(n.adminOnly === true);
                           }}>
                           編輯
                         </button>

@@ -23,16 +23,41 @@ function writeLocal(list: PrivateNote[]) {
   localStorage.setItem(LS_KEY, JSON.stringify(list));
 }
 
-/** 後台清單：全部私人筆記，新到舊。 */
-export async function loadPrivateNotes(): Promise<PrivateNote[]> {
+/**
+ * 私人筆記清單，新到舊。
+ * scope="admin"：全部（含 adminOnly 僅自己看）；管理員讀取時順手把舊文件
+ * 缺的 adminOnly 補成 false，讓邀請成員的 where 查詢查得到。
+ * scope="invite"：只查 adminOnly==false，rules 也擋 adminOnly，雙重保險。
+ */
+export async function loadPrivateNotes(scope: "admin" | "invite" = "admin"): Promise<PrivateNote[]> {
   await ensureCourseAliases();
   const norm = (list: PrivateNote[]) => list.map((n) => ({ ...n, courseId: resolveCourseId(n.courseId) }));
-  if (!firebaseEnabled) return norm(readLocal()).sort((a, b) => b.createdAt - a.createdAt);
-  const { collection, getDocs, query, orderBy, limit } = await import("firebase/firestore");
+  if (!firebaseEnabled) {
+    const local = scope === "invite" ? readLocal().filter((n) => n.adminOnly !== true) : readLocal();
+    return norm(local).sort((a, b) => b.createdAt - a.createdAt);
+  }
+  const { collection, getDocs, query, orderBy, limit, where, doc, updateDoc } =
+    await import("firebase/firestore");
+  const db = getDb()!;
+  if (scope === "invite") {
+    const snap = await getDocs(query(
+      collection(db, "privateNotes"), where("adminOnly", "==", false), limit(1000)
+    ));
+    return norm(snap.docs.map((d) => ({ ...(d.data() as PrivateNote), id: d.id })))
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
   const snap = await getDocs(
-    query(collection(getDb()!, "privateNotes"), orderBy("createdAt", "desc"), limit(1000))
+    query(collection(db, "privateNotes"), orderBy("createdAt", "desc"), limit(1000))
   );
-  return norm(snap.docs.map((d) => ({ ...(d.data() as PrivateNote), id: d.id })));
+  const list = snap.docs.map((d) => ({ ...(d.data() as PrivateNote), id: d.id }));
+  const missing = list.filter((n) => n.adminOnly === undefined);
+  if (missing.length) {
+    // 背景補欄位（不擋讀取）；補完邀請成員才查得到這些舊心得
+    void Promise.allSettled(missing.map((n) =>
+      updateDoc(doc(db, "privateNotes", n.id), { adminOnly: false })));
+    for (const n of missing) n.adminOnly = false;
+  }
+  return norm(list);
 }
 
 export interface SaveNotesResult {
@@ -62,7 +87,7 @@ export async function savePrivateNotes(
     const key = keyOf(item);
     if (seen.has(key)) { duplicates.push({ ...item, id: "", createdAt: now, updatedAt: now }); continue; }
     seen.add(key);
-    saved.push({ ...item, id: crypto.randomUUID(), createdAt: now, updatedAt: now });
+    saved.push({ ...item, adminOnly: item.adminOnly === true, id: crypto.randomUUID(), createdAt: now, updatedAt: now });
   }
   if (saved.length === 0) return { saved, duplicates, failed: [] };
 
@@ -94,7 +119,7 @@ export async function addPrivateNote(
   item: Omit<PrivateNote, "id" | "createdAt" | "updatedAt">
 ): Promise<PrivateNote> {
   const now = Date.now();
-  const note: PrivateNote = { ...item, id: crypto.randomUUID(), createdAt: now, updatedAt: now };
+  const note: PrivateNote = { ...item, adminOnly: item.adminOnly === true, id: crypto.randomUUID(), createdAt: now, updatedAt: now };
   if (!firebaseEnabled) {
     writeLocal([note, ...readLocal()]);
     return note;
@@ -140,22 +165,27 @@ export async function deletePrivateNote(id: string, all: PrivateNote[]): Promise
  * 無權限時 getDocs 丟 permission-denied，呼叫端顯示邀請碼入口。
  * 不用 orderBy 避免複合索引，前端排序即可。
  */
-export async function loadPrivateNotesForCourse(courseId: string): Promise<PrivateNote[]> {
+export async function loadPrivateNotesForCourse(
+  courseId: string, scope: "admin" | "invite" = "admin"
+): Promise<PrivateNote[]> {
   await ensureCourseAliases();
   const variants = courseIdVariants(courseId);
   if (!firebaseEnabled) {
     return readLocal()
-      .filter((n) => n.courseId != null && variants.includes(n.courseId))
+      .filter((n) => n.courseId != null && variants.includes(n.courseId)
+        && (scope === "admin" || n.adminOnly !== true))
       .sort((a, b) => b.createdAt - a.createdAt);
   }
   const { collection, getDocs, query, where } = await import("firebase/firestore");
   const db = getDb()!;
   const out: PrivateNote[] = [];
   for (let i = 0; i < variants.length; i += 10) {
-    const snap = await getDocs(query(
-      collection(db, "privateNotes"),
-      where("courseId", "in", variants.slice(i, i + 10))
-    ));
+    const snap = await getDocs(scope === "invite"
+      ? query(collection(db, "privateNotes"),
+          where("courseId", "in", variants.slice(i, i + 10)),
+          where("adminOnly", "==", false))
+      : query(collection(db, "privateNotes"),
+          where("courseId", "in", variants.slice(i, i + 10))));
     out.push(...snap.docs.map((d) => ({ ...(d.data() as PrivateNote), id: d.id })));
   }
   return out.sort((a, b) => b.createdAt - a.createdAt);
@@ -167,10 +197,14 @@ export async function loadPrivateNotesForCourse(courseId: string): Promise<Priva
  * 無權限時 loadPrivateNotes 會被 rules 拒（permission-denied），不快取失敗。
  */
 let notesCache: Promise<PrivateNote[]> | null = null;
-export function loadPrivateNotesCached(): Promise<PrivateNote[]> {
-  if (!notesCache) {
-    notesCache = loadPrivateNotes().catch((e) => { notesCache = null; throw e; });
+let notesCacheScope: "admin" | "invite" | null = null;
+export function loadPrivateNotesCached(scope: "admin" | "invite"): Promise<PrivateNote[]> {
+  if (!notesCache || notesCacheScope !== scope) {
+    notesCacheScope = scope;
+    notesCache = loadPrivateNotes(scope).catch((e) => {
+      notesCache = null; notesCacheScope = null; throw e;
+    });
   }
   return notesCache;
 }
-export function clearPrivateNotesCache(): void { notesCache = null; }
+export function clearPrivateNotesCache(): void { notesCache = null; notesCacheScope = null; }

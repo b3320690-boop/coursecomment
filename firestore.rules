@@ -124,8 +124,10 @@ service cloud.firestore {
     }
 
     // 私人評價整理：手動匯入擷取的評價內文，依課程分類。
-    // 寫入只有管理員（super/content）；讀取為管理員或已兌換邀請碼的朋友
-    // （課程頁「課程評論」），未兌換/未登入讀取一律拒絕。
+    // 寫入只有管理員（super/content）；一般心得讀取為管理員或已兌換邀請碼的朋友；
+    // adminOnly=true（無分數私人心得/僅自己看）只有管理員讀得到，邀請成員也拒絕；
+    // 未兌換/未登入讀取一律拒絕。舊文件無 adminOnly 欄位視為一般心得，
+    // 邀請成員查詢以 where adminOnly==false 進行，管理員進後台會自動補欄位。
     function validPrivateNote(d) {
       return validImportedScore(d.sweet) && validImportedScore(d.cool) && validImportedScore(d.push)
         && validImportedScore(d.get('content', null)) && validGrade(d)
@@ -134,10 +136,12 @@ service cloud.firestore {
         && d.text is string && d.text.size() <= 100000
         && (d.get('fingerprint', null) == null
             || (d.fingerprint is string && d.fingerprint.size() <= 64))
+        && (d.get('adminOnly', null) == null || d.adminOnly is bool)
         && d.sourceLabel is string;
     }
     match /privateNotes/{id} {
-      allow read: if canContent() || isInviteMember();
+      allow read: if canContent()
+        || (isInviteMember() && resource.data.get('adminOnly', false) == false);
       allow create, update: if canContent() && validPrivateNote(request.resource.data);
       allow delete: if canContent();
     }
