@@ -1,0 +1,45 @@
+# 此為 .github/workflows/catalog-sync.yml 的副本。
+# GitHub App 無 workflows 寫入權限，上傳時排除 .github/workflows/*；
+# 請手動把此檔內容放到 repo 的 .github/workflows/catalog-sync.yml（見 docs/DEPLOY.md）。
+#
+# 全 Firebase 免費（Spark）版：push 到 main、每日台灣 09:10、手動觸發時，
+# 同步課程目錄、建置靜態網站並部署到 Firebase Hosting（coursecomment-c8a32）。
+# 需要在 repo Settings > Secrets and variables > Actions 設定：
+#   Secrets：FIREBASE_SERVICE_ACCOUNT（Firebase 服務帳戶 JSON，具 Hosting 部署權限）
+# 公開 Web 設定已放在 .env.production，不需要再設 NEXT_PUBLIC_FIREBASE_* Variables。
+name: 課程目錄同步與部署（Firebase Hosting 免費版）
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # UTC 01:10 = 台灣 09:10，配合課程 API 約 09:00 更新
+    - cron: "10 1 * * *"
+permissions:
+  contents: read
+jobs:
+  sync-build-deploy:
+    runs-on: ubuntu-latest
+    env:
+      COURSE_API_URL: https://raw.githubusercontent.com/dennischu0116-boop/nsysu-course-api/master/data/current.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      # repo 未提交 package-lock.json，用 npm install 而非 npm ci
+      - run: npm install
+      - name: 同步課程目錄並建置靜態網站
+        run: npm run build:catalog
+      - name: 部署到 Firebase Hosting
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::error::尚未設定 FIREBASE_SERVICE_ACCOUNT secret，請依 docs/DEPLOY.md 設定後再部署。"
+            exit 1
+          fi
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/sa.json"
+          GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json" \
+            npx --yes firebase-tools@latest deploy --only hosting \
+            --project coursecomment-c8a32 --non-interactive
