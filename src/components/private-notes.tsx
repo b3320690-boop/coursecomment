@@ -130,7 +130,7 @@ export default function PrivateNotes({
     const target = matched[0];
     if (adminOnly || !hasScore) {
       if (target.status !== "hidden") await setExternalScoreStatus(target.id, "hidden", scores);
-      return "公開分數已隱藏，不再計入平均（僅自己看）。";
+      return adminOnly ? "公開分數已隱藏，不再計入平均（僅自己看）。" : "公開分數已隱藏，不再計入平均（無分數心得朋友仍看得到）。";
     }
     const status = resolveEditedStatus(target.status, target.status, fields.courseId);
     await updateExternalScore(target.id, { ...syncPatch(fields), status }, scores);
@@ -171,6 +171,18 @@ export default function PrivateNotes({
     [courseIndex, debouncedReassignSearch]
   );
 
+  const adminOnlyNoScore = notes.filter((n) => n.adminOnly === true &&
+    n.sweet == null && n.cool == null && (n.content ?? null) == null && n.push == null);
+  async function handleOpenToFriends() {
+    setBusy(true);
+    try {
+      for (const n of adminOnlyNoScore) await updatePrivateNote(n.id, { adminOnly: false }, notes);
+      setMessage(`已開放 ${adminOnlyNoScore.length} 筆無分數心得給邀請碼朋友看。`);
+      await reload();
+    } catch { setMessage("開放失敗，請確認管理員權限與網路。"); }
+    finally { setBusy(false); }
+  }
+
   async function handleAdd() {
     const course = addCourseId ? courseIndex.byId.get(addCourseId) : undefined;
     if (!course || !addText.trim()) { setMessage("請先選課程並填寫評價內容。"); return; }
@@ -178,8 +190,7 @@ export default function PrivateNotes({
       await addPrivateNote({
         courseId: course.id, courseName: course.nameZh, teacher: course.teacher,
         ...addScores, grade: addGrade, text: addText.trim(),
-        adminOnly: addAdminOnly ||
-          (addScores.sweet == null && addScores.cool == null && addScores.content == null && addScores.push == null),
+        adminOnly: addAdminOnly,
         sourceUrl: addSourceUrl.trim() || undefined, sourceLabel: "手動筆記", createdBy,
       });
       setAddText(""); setAddSourceUrl(""); setAddGrade(undefined);
@@ -201,9 +212,7 @@ export default function PrivateNotes({
         sourceUrl: editSourceUrl.trim() || undefined,
         sourceLabel: editSourceLabel.trim() || "外部來源",
       };
-      const noScore = editScores.sweet == null && editScores.cool == null &&
-        editScores.content == null && editScores.push == null;
-      const adminOnly = editAdminOnly || noScore;
+      const adminOnly = editAdminOnly;
       await updatePrivateNote(n.id, { text: editText.trim(), ...fields, adminOnly }, notes);
       const syncText = await syncToExternal(n, fields, adminOnly);
       setEditingId(null);
@@ -243,11 +252,18 @@ export default function PrivateNotes({
     <div>
       <h2>評價整理（私人）</h2>
       <p className="small muted">
-        手動匯入的評價內文依課程整理在這裡。一般心得邀請碼成員可在課程頁看到；<b>標「僅自己看」與無分數私人心得只有管理員看得到</b>。
+        手動匯入的評價內文依課程整理在這裡。一般心得與無分數私人心得，邀請碼成員都可在課程頁看到；<b>只有標「僅自己看」的只有管理員看得到</b>。
         共 {notes.length} 筆、{groups.length} 門課。
       </p>
       {message && <p className="small">{message}</p>}
       {loading && <p className="muted">讀取中…</p>}
+      {adminOnlyNoScore.length > 0 && (
+        <p>
+          <button className="btn" disabled={!canEdit || busy} onClick={handleOpenToFriends}>
+            把僅自己看的無分數心得開放給朋友（{adminOnlyNoScore.length} 筆）
+          </button>
+        </p>
+      )}
 
       <div className="card">
         <b>手動新增筆記</b>
@@ -283,7 +299,7 @@ export default function PrivateNotes({
           <label style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
             <input type="checkbox" style={{ width: "auto" }} checked={addAdminOnly}
               onChange={(e) => setAddAdminOnly(e.target.checked)} />
-            僅自己看（邀請碼成員也看不到；無分數自動僅自己看）
+            僅自己看（邀請碼成員也看不到；不勾則朋友看得到）
           </label>
         </p>
         <label>評價內容</label>
@@ -367,9 +383,7 @@ export default function PrivateNotes({
                       <p className="small">
                         <label style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
                           <input type="checkbox" style={{ width: "auto" }}
-                            checked={editAdminOnly ||
-                              (editScores.sweet == null && editScores.cool == null && editScores.content == null && editScores.push == null)}
-                            disabled={editScores.sweet == null && editScores.cool == null && editScores.content == null && editScores.push == null}
+                            checked={editAdminOnly}
                             onChange={(e) => setEditAdminOnly(e.target.checked)} />
                           僅自己看（邀請碼成員也看不到；補上分數並取消勾選會轉為公開匯入紀錄）
                         </label>

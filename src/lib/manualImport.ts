@@ -32,7 +32,7 @@ export interface ImportCandidate {
   unresolvedScores?: { field: ScoreField; value: number }[];
   /** 推分由系統以甜/涼/料平均自動計算（原文未寫）；管理員手動改推分後設為 false，不再自動覆蓋 */
   pushAuto?: boolean;
-  /** 私人心得（無分數或管理員勾選僅自己看）：只存 privateNotes、不存公開分數，邀請成員也看不到 */
+  /** 僅自己看（管理員手動勾選）：只存 privateNotes、不存公開分數，邀請成員也看不到。無分數心得預設不勾，朋友（邀請成員）看得到 */
   adminOnly?: boolean;
   /** 解析依據的標題行（僅供後台預覽修正，不寫入資料庫） */
   headerHint: string;
@@ -531,8 +531,7 @@ function parseSlashArticle(text: string): ImportCandidate[] | null {
       ...(scoreConversions.length ? { scoreConversions } : {}),
       ...(unresolvedScores.length ? { unresolvedScores } : {}),
       ...(pushAuto ? { pushAuto } : {}),
-      // 無分數自動標私人心得：只存 privateNotes，僅管理員看
-      ...(!hasScore && !unresolvedScores.length ? { adminOnly: true } : {}),
+      // 無分數心得：只存 privateNotes、不存公開分數；預設朋友（邀請成員）看得到
     };
   });
 }
@@ -562,7 +561,7 @@ export function parseManualImport(raw: string): ImportCandidate[] {
       ...rest, grade: rest.grade ?? extractGrade(text),
       sweet: null, cool: null, push: null, content: null,
       text: nl >= 0 ? cleanBodyText(afterHeader.slice(nl + 1)) : "",
-      confidence: 0.5, adminOnly: true, warnings: [],
+      confidence: 0.5, warnings: [],
     }];
   }
 

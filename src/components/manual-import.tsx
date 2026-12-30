@@ -169,15 +169,13 @@ const DraftCard = memo(function DraftCard({
       {duplicate && <p className="small" style={{ color: "#c2255c" }}>⚠ 與既有匯入重複（同一來源連結＋課程，或無連結但內容相同），儲存時會跳過。不同文章評同一門課不會被跳過。</p>}
       {d.sweet == null && d.cool == null && d.content == null && d.push == null && (
         <p className="small" style={{ color: "#1971c2", fontWeight: 600 }}>
-          私人心得（無分數）：只存後台私人整理，不顯示前台、不計入平均，邀請碼成員也看不到。
+          私人心得（無分數）：不公開顯示、不計入平均；有邀請碼的朋友看得到，未兌換者看不到。
         </p>
       )}
       <p className="small">
         <label style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
           <input type="checkbox" style={{ width: "auto" }}
-            checked={d.adminOnly === true ||
-              (d.sweet == null && d.cool == null && d.content == null && d.push == null)}
-            disabled={d.sweet == null && d.cool == null && d.content == null && d.push == null}
+            checked={d.adminOnly === true}
             onChange={(e) => onUpdate(index, { adminOnly: e.target.checked ? true : undefined })} />
           僅自己看（不公開分數與心得，邀請碼成員也看不到）
         </label>
@@ -202,9 +200,6 @@ const DraftCard = memo(function DraftCard({
                 const next = { ...d, [f]: value };
                 onUpdate(index, {
                   [f]: value,
-                  ...(next.sweet == null && next.cool == null && next.content == null &&
-                      (f === "push" ? value : next.push) == null
-                    ? { adminOnly: true } : {}),
                   // 手動填了分數就視為已確認，解除該欄位的待確認狀態
                   unresolvedScores: (d.unresolvedScores ?? []).filter((x) => x.field !== f),
                   ...(f === "push"
@@ -737,8 +732,8 @@ export default function ManualImport({
       return;
     }
     const review = next.filter((d) => candidateNeedsReview(d, d.courseId, false)).length;
-    const priv = next.filter((d) => d.adminOnly).length;
-    setMessage(`解析出 ${next.length} 門課（自動對應 ${next.length - review} 門、需確認 ${review} 門${priv ? `、私人心得無分數 ${priv} 門僅自己看` : ""}），確認後按「確認儲存」或 Ctrl+Enter。`);
+    const priv = next.filter((d) => d.sweet == null && d.cool == null && d.content == null && d.push == null).length;
+    setMessage(`解析出 ${next.length} 門課（自動對應 ${next.length - review} 門、需確認 ${review} 門${priv ? `、無分數私人心得 ${priv} 門（朋友看得到）` : ""}），確認後按「確認儲存」或 Ctrl+Enter。`);
   }, [text, sourceUrl, parseToDrafts]);
 
   // 單篇加速：貼上後停頓約 0.7 秒自動解析，不用按解析按鈕；
@@ -778,8 +773,7 @@ export default function ManualImport({
         pushAuto: d.push == null || d.pushAuto === true,
         grade: d.grade && d.grade !== "其他/不透露" ? d.grade : undefined,
         fingerprint: contentFingerprint({ ...d, push: pushOf(d) }),
-        adminOnly: d.adminOnly === true ||
-          (d.sweet == null && d.cool == null && d.content == null && pushOf(d) == null),
+        adminOnly: d.adminOnly === true,
         semester: d.semester || sem.trim() || undefined,
         sourceUrl: su.trim() || undefined,
         sourceLabel: sl.trim() || "外部來源",
@@ -797,8 +791,7 @@ export default function ManualImport({
       anySaved = anySaved || result.saved.length > 0;
       if (result.failed.length) anyError = true;
       result.failed.forEach((f) => failedNames.add(f.courseName));
-      const privateCount = valid.filter(({ draft: d }) => d.adminOnly ||
-        (d.sweet == null && d.cool == null && d.content == null && d.push == null)).length;
+      const privateCount = valid.filter(({ draft: d }) => d.adminOnly).length;
       scoreText = `外部參考分數：儲存 ${result.saved.length} 筆` +
         (privateCount ? `、私人心得（僅自己看）${privateCount} 筆不公開` : "") +
         (result.duplicates.length ? `、同來源重複跳過 ${result.duplicates.length} 筆（不同文章同課程會保留）` : "") +
@@ -963,7 +956,7 @@ export default function ManualImport({
         文章是 10 分制或 100 分制（如甜度 8/10、推 85/100）會自動換算成網站的 5 分制並在預覽標示原文；
         沒寫分母又大於 5 分的會標示待確認，不會亂猜。
         分數（含甜／涼／料／推）會以「外部參考分數」公開，並與站內評價合併計算平均與排行榜（標示來源組成）；
-        <b>評價內文只存進後台「評價整理」私人筆記</b>；無分數文章（如斜線標題格式）自動存私人心得、僅自己看，邀請碼成員也看不到。
+        <b>評價內文只存進後台「評價整理」私人筆記</b>，有邀請碼的朋友可在課程頁看到；無分數文章（如斜線標題格式）自動存私人心得、不計分，朋友也看得到（勾「僅自己看」才只有你看得到）。
       </p>
       {restoredAt != null && (
         <p className="small" role="status">
