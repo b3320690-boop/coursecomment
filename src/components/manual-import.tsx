@@ -5,7 +5,7 @@ import {
 } from "@/lib/drafts";
 import type { Course, ExternalScore, ExternalScoreStatus } from "@/lib/types";
 import {
-  parseManualImport, matchCourses, autoMatch, externalScoreKey,
+  parseManualImport, matchCourses, autoMatch, externalScoreKey, computeAutoPush,
   buildCourseIndex, searchCourses,
   type CourseIndex, type ImportCandidate,
 } from "@/lib/manualImport";
@@ -120,11 +120,23 @@ const DraftCard = memo(function DraftCard({
           <div key={f}>
             <label>{{ sweet: "甜", cool: "涼", content: "料（內容）", push: "推" }[f]}</label>
             <input inputMode="decimal" value={d[f] ?? ""}
-              onChange={(e) => onUpdate(index, {
-                [f]: parseScoreInput(e.target.value),
-                // 手動填了分數就視為已確認，解除該欄位的待確認狀態
-                unresolvedScores: (d.unresolvedScores ?? []).filter((x) => x.field !== f),
-              })} />
+              onChange={(e) => {
+                const value = parseScoreInput(e.target.value);
+                const next = { ...d, [f]: value };
+                onUpdate(index, {
+                  [f]: value,
+                  // 手動填了分數就視為已確認，解除該欄位的待確認狀態
+                  unresolvedScores: (d.unresolvedScores ?? []).filter((x) => x.field !== f),
+                  ...(f === "push"
+                    ? { pushAuto: value == null } // 手動改推分後不再自動覆蓋；清空則恢復自動
+                    : (d.pushAuto || d.push == null)
+                      ? { push: computeAutoPush(next.sweet, next.cool, next.content), pushAuto: true }
+                      : {}),
+                });
+              }} />
+            {f === "push" && d.pushAuto && (
+              <span className="small muted">系統以甜涼料平均計算，可手動改</span>
+            )}
           </div>
         ))}
         <div>
@@ -180,6 +192,7 @@ interface EditForm {
   sourceUrl: string;
   sourceLabel: string;
   status: ExternalScoreStatus;
+  pushAuto: boolean;
 }
 
 /**
@@ -234,7 +247,7 @@ const ExistingList = memo(function ExistingList({
       courseId: s.courseId, courseName: s.courseName, teacher: s.teacher,
       sweet: s.sweet, cool: s.cool, content: s.content ?? null, push: s.push,
       semester: s.semester ?? "", sourceUrl: s.sourceUrl ?? "",
-      sourceLabel: s.sourceLabel, status: s.status,
+      sourceLabel: s.sourceLabel, status: s.status, pushAuto: s.pushAuto === true,
     });
   }
 
@@ -258,7 +271,9 @@ const ExistingList = memo(function ExistingList({
       setFeedback({ ok: false, text: "課名不能留空。" });
       return;
     }
-    if (form.sweet == null && form.cool == null && form.content == null && form.push == null) {
+    // 推分空白但有分項：自動以甜涼料平均補算，推分不能空白
+    const effectivePush = form.push ?? computeAutoPush(form.sweet, form.cool, form.content);
+    if (form.sweet == null && form.cool == null && form.content == null && effectivePush == null) {
       setFeedback({ ok: false, text: "至少要填一項分數（甜／涼／料／推）。" });
       return;
     }
@@ -267,7 +282,8 @@ const ExistingList = memo(function ExistingList({
       courseId: form.courseId,
       courseName: form.courseName.trim(),
       teacher: form.teacher.trim(),
-      sweet: form.sweet, cool: form.cool, content: form.content, push: form.push,
+      sweet: form.sweet, cool: form.cool, content: form.content, push: effectivePush,
+      pushAuto: form.push == null || form.pushAuto,
       semester: form.semester.trim() || undefined,
       sourceUrl: form.sourceUrl.trim() || undefined,
       sourceLabel: form.sourceLabel.trim() || "外部來源",
@@ -374,7 +390,21 @@ const ExistingList = memo(function ExistingList({
                   <div key={f}>
                     <label>{{ sweet: "甜", cool: "涼", content: "料（內容）", push: "推" }[f]}</label>
                     <input inputMode="decimal" value={form[f] ?? ""}
-                      onChange={(e) => setForm({ ...form, [f]: parseScoreInput(e.target.value) })} />
+                      onChange={(e) => {
+                        const value = parseScoreInput(e.target.value);
+                        const next = { ...form, [f]: value };
+                        setForm({
+                          ...next,
+                          ...(f === "push"
+                            ? { pushAuto: value == null }
+                            : (form.pushAuto || form.push == null)
+                              ? { push: computeAutoPush(next.sweet, next.cool, next.content), pushAuto: true }
+                              : {}),
+                        });
+                      }} />
+                    {f === "push" && form.pushAuto && (
+                      <span className="small muted">系統以甜涼料平均計算，可手動改</span>
+                    )}
                   </div>
                 ))}
                 <div>
@@ -519,6 +549,7 @@ export default function ManualImport({
         headerHint: typeof x?.headerHint === "string" ? x.headerHint : "",
         text: typeof x?.text === "string" ? x.text : "",
         courseId: typeof x?.courseId === "string" ? x.courseId : null,
+        pushAuto: x?.pushAuto === true ? true : undefined,
       })) : []);
       setRestoredAt(stored.savedAt);
       setDraftSavedAt(stored.savedAt);
@@ -640,13 +671,16 @@ export default function ManualImport({
       return;
     }
     setBusy(true);
+    const pushOf = (d: Draft) =>
+      d.push ?? computeAutoPush(d.sweet ?? null, d.cool ?? null, d.content ?? null);
     const toScoreItem = (d: Draft) => {
       const course = d.courseId ? courseIndex.byId.get(d.courseId) : undefined;
       return {
         courseId: d.courseId,
         courseName: course?.nameZh ?? d.courseName.trim(),
         teacher: course?.teacher ?? (d.teacher ?? "").trim(),
-        sweet: d.sweet ?? null, cool: d.cool ?? null, push: d.push ?? null, content: d.content ?? null,
+        sweet: d.sweet ?? null, cool: d.cool ?? null, push: pushOf(d), content: d.content ?? null,
+        pushAuto: d.push == null || d.pushAuto === true,
         semester: d.semester || semester.trim() || undefined,
         sourceUrl: sourceUrl.trim() || undefined,
         sourceLabel: sourceLabel.trim() || "外部來源",
@@ -660,7 +694,8 @@ export default function ManualImport({
         courseId: d.courseId,
         courseName: course?.nameZh ?? d.courseName.trim(),
         teacher: course?.teacher ?? (d.teacher ?? "").trim(),
-        sweet: d.sweet ?? null, cool: d.cool ?? null, push: d.push ?? null, content: d.content ?? null,
+        sweet: d.sweet ?? null, cool: d.cool ?? null, push: pushOf(d), content: d.content ?? null,
+        pushAuto: d.push == null || d.pushAuto === true,
         text: (d.text ?? "").trim(),
         semester: d.semester || semester.trim() || undefined,
         sourceUrl: sourceUrl.trim() || undefined,

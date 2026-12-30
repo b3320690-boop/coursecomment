@@ -28,6 +28,8 @@ export interface ImportCandidate {
   scoreConversions?: string[];
   /** 無分母且 >5 的分數（如「推薦：8」）：不亂猜，待管理員確認換算或手動改 */
   unresolvedScores?: { field: ScoreField; value: number }[];
+  /** 推分由系統以甜/涼/料平均自動計算（原文未寫）；管理員手動改推分後設為 false，不再自動覆蓋 */
+  pushAuto?: boolean;
   /** 解析依據的標題行（僅供後台預覽修正，不寫入資料庫） */
   headerHint: string;
   /** 該門課的評價內文段落（標題與分數之後、下一門課之前）；
@@ -163,6 +165,15 @@ function findScoreHits(text: string): ScoreHit[] {
   return deduped;
 }
 
+/** 推分缺失時以有填的甜/涼/料平均自動計算（推分是核心，不能空白）；全缺回傳 null。 */
+export function computeAutoPush(
+  sweet: number | null, cool: number | null, content: number | null
+): number | null {
+  const xs = [sweet, cool, content].filter((v): v is number => v != null);
+  if (!xs.length) return null;
+  return Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 100) / 100;
+}
+
 /** 把相鄰的分數命中聚成一組（一門課的分數通常寫在一起）。 */
 function clusterHits(hits: ScoreHit[]): ScoreHit[][] {
   const clusters: ScoreHit[][] = [];
@@ -199,6 +210,9 @@ function looksLikeHeader(line: string): boolean {
 function looksLikeTeacher(s: string): boolean {
   const t = s.replace(/^(老師|教授)/, "").replace(/(老師|教授)$/, "").trim();
   if (!t) return false;
+  // 「李教授」只寫姓氏也算老師；多位「于教授、張教授」逐人判斷
+  if (/(老師|教授)$/.test(s.trim()) &&
+      t.split("、").every((p) => /^[\u4e00-\u9fff]{1,4}$/.test(p.trim()))) return true;
   return t.split("、").every((p) => /^[\u4e00-\u9fff]{2,4}$/.test(p.trim()));
 }
 
@@ -301,8 +315,26 @@ function guessCourseTeacher(segment: string): CourseGuess {
   // 空格分隔，兩種順序都支援：
   // 「台灣海岸環境 曾以帆」「現今科技與社會 張玉泉、張美濙、于松桓」（課名 老師）
   // 「傅安德 醫學學術英文表達」（老師 課名）
-  const tokens = header.split(/\s+/).filter(Boolean);
+  let tokens = header.split(/\s+/).filter(Boolean);
+  // 年級前綴不是課名：「大一上 數位系統設計 李教授」→ 課名數位系統設計、老師李
+  if (tokens.length >= 2 && /^(大[一二三四五]|碩[一二三]|博[一二三四])[上下]?$/.test(tokens[0])) {
+    tokens = tokens.slice(1);
+  }
+  // 尾端成績字母去掉：「… 李教授 A+」
+  if (tokens.length >= 3 && /^[A-F][+-]?$/.test(tokens[tokens.length - 1])) {
+    tokens = tokens.slice(0, -1);
+  }
   if (tokens.length >= 2) {
+    // 「課名 李教授」「課名 于教授、張教授」：老師只寫姓氏
+    const surnameTeacher = tokens[tokens.length - 1].match(
+      /^([\u4e00-\u9fff](?:教授|老師)(?:、[\u4e00-\u9fff](?:教授|老師))*)$/);
+    if (surnameTeacher && tokens.slice(0, -1).join("").length >= 2) {
+      return {
+        courseName: tokens.slice(0, -1).join(" "),
+        teacher: surnameTeacher[1].split("、").map((t) => t.replace(/(教授|老師)$/, "")).join("、"),
+        headerHint: header, headerStart,
+      };
+    }
     const last = tokens[tokens.length - 1];
     // 「資產管理運作實務 (碩)封之遠」：括號標記屬於課名，老師在括號後
     const parenTeacher = last.match(/^(\([^)]+\))([\u4e00-\u9fff]{2,4})$/);
@@ -407,6 +439,18 @@ export function parseManualImport(raw: string): ImportCandidate[] {
     else if (/^[\u4e00-\u9fff](、[\u4e00-\u9fff])*$/.test(guess.teacher)) {
       warnings.push("文章只寫老師姓氏，請確認對應課程的老師全名");
     }
+    // 原文只有甜/涼/料、沒寫推分：自動以有填分項平均算推分並標示系統計算
+    let pushAuto = false;
+    if (scores.push == null && !unresolvedScores.some((u) => u.field === "push")) {
+      const auto = computeAutoPush(scores.sweet, scores.cool, scores.content);
+      if (auto != null) {
+        scores.push = auto;
+        pushAuto = true;
+        const used = (["sweet", "cool", "content"] as ScoreField[])
+          .filter((f) => scores[f] != null).map((f) => FIELD_LABEL[f]).join("");
+        scoreConversions.push(`推 原文未寫 → 系統以${used}平均計算 ${auto}`);
+      }
+    }
     for (const u of unresolvedScores) {
       warnings.push(
         `${FIELD_LABEL[u.field]}分數 ${u.value} 未寫分母，可能是 ${u.value <= 10 ? "10" : "100"} 分制，請確認換算或手動修改後才能儲存`
@@ -426,6 +470,7 @@ export function parseManualImport(raw: string): ImportCandidate[] {
       ...guess, ...scores, text: bodyText, confidence, warnings,
       ...(scoreConversions.length ? { scoreConversions } : {}),
       ...(unresolvedScores.length ? { unresolvedScores } : {}),
+      ...(pushAuto ? { pushAuto } : {}),
     });
   }
   return candidates;

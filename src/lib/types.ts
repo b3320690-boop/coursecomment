@@ -104,6 +104,7 @@ export interface ExternalScore {
   cool: number | null;
   push: number | null;
   content?: number | null; // 「內容/料」分數（只是分數，公開儲存並計入料平均；舊資料可能沒有）
+  pushAuto?: boolean; // 推分由系統以甜/涼/料平均計算（原文未寫推分）；手動改過為 false
   semester?: string;
   sourceUrl?: string;
   sourceLabel: string; // 例如 Dcard
@@ -127,6 +128,7 @@ export interface PrivateNote {
   cool: number | null;
   push: number | null;
   content?: number | null; // 「內容/料」分數（私人筆記副本；公開分數另存 externalScores.content）
+  pushAuto?: boolean; // 推分由系統以甜/涼/料平均計算
   text: string; // 評價內文（私人整理用）
   semester?: string;
   sourceUrl?: string;

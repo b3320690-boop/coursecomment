@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.2.6";
+export const APP_VERSION = "1.2.7";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.2.7",
+    date: "2026-12-30",
+    title: "推分自動計算",
+    items: [
+      "匯入文章只有甜／涼／料、沒寫推分時，系統自動以分項平均算出推分並標示系統計算，預覽可手動改；編輯已匯入紀錄改分項時，系統計算的推分也會自動重算。",
+      "匯入解析支援「大一上 課名 李教授」這類年級前綴標題，年級不再被誤認為課名。",
+    ],
+  },
   {
     version: "1.2.6",
     date: "2026-12-30",

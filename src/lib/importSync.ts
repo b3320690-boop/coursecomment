@@ -10,7 +10,7 @@ import { externalScoreKey } from "./manualImport";
  */
 export type ImportRecordFields = Pick<
   ExternalScore,
-  "courseId" | "courseName" | "teacher" | "sweet" | "cool" | "content" | "push" |
+  "courseId" | "courseName" | "teacher" | "sweet" | "cool" | "content" | "push" | "pushAuto" |
   "semester" | "sourceUrl" | "sourceLabel"
 >;
 
@@ -48,6 +48,7 @@ export function syncPatch(fields: ImportRecordFields): ImportRecordFields {
     cool: fields.cool,
     content: fields.content ?? null,
     push: fields.push,
+    pushAuto: fields.pushAuto === true,
     semester: fields.semester || undefined,
     sourceUrl: fields.sourceUrl || undefined,
     sourceLabel: fields.sourceLabel,
