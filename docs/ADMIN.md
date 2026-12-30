@@ -19,11 +19,15 @@
   TODO：課程/老師合併、多管理員新增/停用/指派角色、門檻設定
   （介面已標示尚未串接，不假裝完成；合併需批次更新，升級 Blaze 後做）。
 
-## 登入（學校信箱驗證）
-- 只用 `@student.nsysu.edu.tw` email link，**絕不收集選課/SSO 密碼**。
-- 已實作：email link 回跳完成登入（跨裝置需再輸入信箱確認）、登入狀態/登出、
-  裝置文章認領（ownerUid）、一人一課一則改以 uid 檢查、按讚/收藏合併到 `users/{uid}`。
-  需連結 Firebase 後實測；之後可再把 rules 收緊為僅已驗證學校信箱才能發文。
+## 登入（僅管理員，電子郵件+密碼）
+- 一般使用者完全免登入（匿名/暱稱發文、按讚、收藏、檢舉照常，文章以裝置認定），
+  不用 Google 登入、不用學校信箱，**絕不收集選課/SSO 密碼**。
+- 登入只保留給管理員：`/login` 用電子郵件+密碼（Firebase Email/Password），
+  帳號由專案擁有者在 Firebase Console 手動建立（Authentication → 使用者 → 新增使用者），
+  網站不開放註冊。登入成功導向 `/admin`。
+- 建立帳號後，在 Firestore 手動建 `admins/{uid}`（uid 在 Authentication 使用者清單查）
+  = `{ role: "super", active: true, email, createdAt }`，後台才進得去。
+- 管理員登入發的文章以 ownerUid 認定，可編輯/刪除自己的文章。
 
 ## 手動匯入外部分數（低風險設計）
 - 入口：後台「手動匯入外部分數」，需 super 或 content 角色（示範模式可預覽）。

@@ -27,7 +27,7 @@ npm run sync:catalog   # 產生 public/data/catalog.json 與 snapshot.json（不
 
 ## Firebase 部署（全免費 Spark 版）
 不用綁卡、不用 Blaze：Next.js 靜態輸出放 Firebase Hosting，
-Firestore 存評價、Authentication 做學校信箱登入。
+Firestore 存評價、Authentication 只做管理員電子郵件+密碼登入（一般使用者免登入）。
 Spark 不提供 App Hosting 與 Cloud Functions，彙總/排行榜改前端即時計算、
 檢舉自動隱藏改前端處理、課程目錄由 GitHub Actions 每日同步部署。
 
@@ -48,7 +48,7 @@ firebase deploy --only hosting,firestore:rules,firestore:indexes
 - 快速評分（只填推）／完整評分（甜涼料平均帶入推、可手動調整，標示推分來源）
 - 匿名或暱稱；心得等欄位全選填；直接上架；檢舉 3 次自動隱藏待管理員確認
 - 按讚、收藏先存裝置；同一裝置一門課一則評價，可編輯/刪除自己的文章
-- 學校信箱 email link 登入（含回跳完成）、裝置文章認領與按讚/收藏合併到帳號、一帳號一門課一則
+- 一般使用者完全免登入（不用 Google、不用學校信箱）；登入只保留給管理員（電子郵件+密碼，帳號在 Firebase Console 建立、不開放註冊）
 - 首頁熱門/排行榜/平均分由前端即時計算（免費版無 Cloud Function 快照）
 - 管理後台登入守衛與 admins/{uid} 角色檢查、文章搜尋管理
 - 後台手動匯入外部分數：貼上文章只截取課程與甜/涼/推，不存原文與作者，
@@ -59,8 +59,8 @@ firebase deploy --only hosting,firestore:rules,firestore:indexes
 
 ## 尚未完成（需連結 Firebase 後驗證/完成）
 - Firebase 專案已建立；待啟用 Firestore/Auth、取得 Web 設定並首次部署（Spark 免費版）
-  —— 安全底線：絕不收集選課系統／SSO 密碼，只用 @student.nsysu.edu.tw 信箱驗證。
-- 登入/認領/合併、後台權限、檢舉自動隱藏在真實 Firebase 上的實測
+  —— 安全底線：絕不收集選課系統／SSO 密碼；一般使用者免登入，管理員帳號由擁有者在 Console 建立。
+- 管理員登入、後台權限、檢舉自動隱藏在真實 Firebase 上的實測
 - 管理後台課程/老師合併、API 同步觸發、多管理員管理介面（TODO 已標示，見 docs/ADMIN.md）
 - 留言功能（未定案，不在第一版）
 

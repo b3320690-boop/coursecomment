@@ -1,7 +1,7 @@
 # Firebase 設定與部署（好課推推・全免費 Spark 版）
 
 目標架構：Next.js 靜態輸出部署在 Firebase Hosting，Firestore 存評價/檢舉/外部參考分數，
-Authentication 做學校信箱登入。全部使用 Firebase 免費（Spark）方案，不需綁信用卡、
+Authentication 只做管理員電子郵件+密碼登入（一般使用者免登入）。全部使用 Firebase 免費（Spark）方案，不需綁信用卡、
 不需 Blaze、不使用 App Hosting 與 Cloud Functions（Spark 不提供這兩者）。
 
 免費版做法：
@@ -20,9 +20,9 @@ Authentication 做學校信箱登入。全部使用 Firebase 免費（Spark）�
 
 ## 2. 啟用服務
 - Firestore Database：建立資料庫，地區建議 asia-east1（台灣），以正式模式建立。
-- Authentication：啟用 Email/Password 並開啟 Email link（passwordless）登入。
-  登入只允許 @student.nsysu.edu.tw；絕不收集選課系統/SSO 密碼。
-  在 Authentication 設定把部署後的 Hosting 網域加入授權網域（預設已含 *.web.app / *.firebaseapp.com）。
+- Authentication：啟用 Email/Password（不要開 Email link）。登入只給管理員，
+  帳號在 Console 手動建立、網站不開放註冊；一般使用者免登入，
+  絕不收集選課系統/SSO 密碼。
 - Hosting：不需在 Console 先建立，第一次 `firebase deploy` 會自動建立預設站台。
 
 ## 3. 設定環境變數
@@ -65,14 +65,15 @@ workflow 內容在 `docs/github-workflow-catalog-sync.yml`。GitHub App 無 work
 Hosting。首次設定完可先手動 Run workflow 一次驗證部署成功。
 
 ## 6. 管理員建立
-管理後台需 admins 文件：用管理員學校信箱登入一次後，在 Firebase Console 的
-Firestore 手動建立 `admins/{uid}` = `{ role: "super", active: true, email, createdAt }`
-（uid 在 Authentication 使用者清單可查）。前端 rules 禁止直接寫入 admins。
+管理後台需 admins 文件：先在 Authentication → 使用者 → 新增使用者，建立管理員的
+電子郵件+密碼帳號，複製其 uid，再到 Firestore 手動建立
+`admins/{uid}` = `{ role: "super", active: true, email, createdAt }`。
+前端 rules 禁止直接寫入 admins。之後在網站 /login 用該帳號登入即可進 /admin。
 
 ## 7. 上線檢查
 - 首頁搜尋、進階搜尋、課程頁（/courses/<id>/）、老師頁、排行榜可正常開啟。
 - 快速/完整評分可送出，平均與排行榜正確，檢舉 3 次自動隱藏、後台可恢復。
-- 學校信箱 email link 登入寄送/回跳正常；非學校信箱被擋下。
+- 一般使用者免登入可發文；管理員在 /login 用電子郵件+密碼登入後可進 /admin。
 - 示範評價有清楚標示；正式上線前確認是否保留。
 - 在 Firebase Console 檢查 Firestore 用量是否在免費額度內。
 
@@ -84,7 +85,7 @@ Firestore 手動建立 `admins/{uid}` = `{ role: "super", active: true, email, c
 - 課程目錄每日更新一次（GitHub Actions），非即時。
 
 ## 連結 Firebase 後需驗證
-- 登入 email link 寄送/回跳/跨裝置確認、裝置文章認領與按讚收藏合併。
+- 管理員 Email/Password 登入與 admins 文件建立。
 - Firestore rules/indexes 部署、admins/{uid} 建立與後台守衛、後台讀全部狀態評價。
 - 檢舉 3 次前端自動隱藏在真實 Firestore 上成立（rules 條件）。
 - GitHub Actions workflow 手動放回後，每日同步與部署成功。

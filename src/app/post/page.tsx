@@ -208,9 +208,7 @@ function PostForm() {
         </div>
       </details>
       <p className="small muted">防灌水：同一裝置發文有 30 秒節流，文章直接上架、被檢舉 3 次自動隱藏待管理員確認。</p>
-      {auth.user
-        ? <p className="small muted">已登入 {auth.user.email}，評價將以帳號認定（一帳號一門課一則）。</p>
-        : <p className="small muted">未登入以這台裝置認定（一裝置一門課一則），登入後可認領。</p>}
+      <p className="small muted">不用登入，評價以這台裝置認定（一裝置一門課一則，想改分就編輯原評價）。</p>
       {error && <p className="error-box" role="alert">{error}</p>}
       <button className="btn" onClick={submit} disabled={submitting} style={{ width: "100%", marginTop: 16, padding: "16px 20px", fontSize: 18 }}>
         {submitting ? "送出中…請稍候" : editing ? "儲存修改" : "送出評價（直接上架）"}

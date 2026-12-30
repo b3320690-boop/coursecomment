@@ -9,7 +9,7 @@ export default function Favorites() {
   return (
     <div>
       <h1>我的收藏</h1>
-      <p className="muted small">收藏先存在這台裝置，登入上線後會合併到帳號。</p>
+      <p className="muted small">收藏存在這台裝置，不用登入。</p>
       {list.length === 0 && <p className="muted">還沒有收藏的課程，在課程卡片按 ☆ 即可收藏。</p>}
       <div className="card-grid">
       {list.map((c) => (

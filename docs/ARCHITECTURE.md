@@ -12,9 +12,10 @@ Spark 免費方案不提供 App Hosting 與 Cloud Functions，網站為靜態輸
   動態路由 /courses/<id>/、/teachers/<name>/ 只產生殼頁，Hosting rewrite 導向殼頁，
   前端從網址列讀參數（src/lib/routeParam.ts）；連到這兩種頁面用一般 <a> 整頁跳轉。
 - **評價列表**：分頁載入（一次 10 則），不用即時監聽（onSnapshot）。
-- **按讚／收藏**：未登入狀態存裝置（localStorage）；登入後合併到 `users/{uid}`。
-- **登入與所有權**：學校信箱 email link（只允許 @student.nsysu.edu.tw，絕不收集 SSO 密碼）；
-  未登入文章以 deviceId 認定，登入後認領寫入 ownerUid，一帳號一門課一則。
+- **按讚／收藏**：存裝置（localStorage），一般使用者免登入。
+- **登入與所有權**：一般使用者完全免登入，文章以 deviceId 認定、一裝置一門課一則；
+  登入只保留給管理員（電子郵件+密碼，帳號在 Console 建立、不開放註冊，絕不收集 SSO 密碼），
+  管理員發的文章以 ownerUid 認定。
 - **防灌水**：前端節流（發文 30 秒/檢舉 10 秒）＋檢舉 3 次前端自動隱藏
   （rules 限制只能改 reportCount/status 且達門檻才可隱藏）。
   Turnstile 與伺服器端速率限制需伺服器驗證，免費版不使用，升級 Blaze 後加回

@@ -4,10 +4,10 @@ import type { AdminProfile, Review, UserProfile } from "./types";
 import { getDb, firebaseEnabled } from "./firebase";
 
 /**
- * 帳號合併與所有權邏輯。
- * - 未登入：文章以 deviceId 認定，一裝置一門課一則。
- * - 登入後：文章以 ownerUid 認定，一帳號一門課一則；
- *   裝置文章可認領（寫入 ownerUid），按讚/收藏合併到 users/{uid}。
+ * 所有權邏輯。
+ * - 一般使用者免登入：文章以 deviceId 認定，一裝置一門課一則。
+ * - 管理員登入後發的文章以 ownerUid 認定，可編輯/刪除自己的文章。
+ * mergeDeviceDataToAccount 為舊版認領邏輯保留備用，前台 UI 不再露出。
  * 未設定 Firebase 時函式安全 no-op / 回傳本機結果，不報錯。
  */
 const LS = { reviews: "hkt-reviews-v1", likes: "hkt-likes", favs: "hkt-favs" };

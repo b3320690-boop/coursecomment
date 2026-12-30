@@ -52,7 +52,7 @@ export default function AdminPage() {
     return (
       <div>
         <h1>管理後台</h1>
-        <p className="muted">請先以管理員的學校信箱登入。</p>
+        <p className="muted">請先以管理員帳號（電子郵件＋密碼）登入。</p>
         <Link className="btn" href="/login">前往登入</Link>
       </div>
     );

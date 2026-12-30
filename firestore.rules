@@ -10,11 +10,9 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role;
     }
     function canContent() { return isAdmin() && adminRole() in ['super', 'content']; }
-    function isSchoolUser() {
-      return request.auth != null
-        && request.auth.token.email_verified == true
-        && request.auth.token.email.matches('.*@student[.]nsysu[.]edu[.]tw');
-    }
+    // 登入只保留給管理員（電子郵件+密碼，帳號由擁有者在 Console 建立）；
+    // 一般使用者免登入發文，不做信箱網域限制。
+    function isSignedIn() { return request.auth != null; }
     function validScore(v) { return v == null || (v is number && v >= 1 && v <= 5); }
     function validReview(d) {
       return validScore(d.push) && validScore(d.sweet) && validScore(d.easy) && validScore(d.content)
@@ -22,8 +20,8 @@ service cloud.firestore {
     }
 
     // 評價：公開讀取上架中文章。
-    // 發文：登入者 ownerUid 必須等於自己的 uid；未登入裝置發文 ownerUid 必須為 null
-    //（登入上線後可再收緊為僅 isSchoolUser()，見 docs/ADMIN.md）。
+    // 發文：一般使用者免登入，ownerUid 必須為 null；
+    // 管理員登入發文 ownerUid 必須等於自己的 uid。
     // 一人一課一則由前端資料層檢查（免費版無 Cloud Function），rules 無法跨文件唯一性保證。
     // 平均分/排行榜由前端即時計算，不寫彙總文件。
     match /reviews/{id} {
@@ -31,17 +29,13 @@ service cloud.firestore {
         || (request.auth != null && resource.data.ownerUid == request.auth.uid);
       allow create: if validReview(request.resource.data)
         && (request.resource.data.ownerUid == null
-            || (isSchoolUser() && request.resource.data.ownerUid == request.auth.uid));
+            || (isSignedIn() && request.resource.data.ownerUid == request.auth.uid));
       allow update: if canContent()
         // 作者編輯自己的文章（不可改 ownerUid/status/reportCount）
-        || (isSchoolUser() && resource.data.ownerUid == request.auth.uid
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid
             && request.resource.data.ownerUid == resource.data.ownerUid
             && request.resource.data.status == resource.data.status
             && request.resource.data.reportCount == resource.data.reportCount)
-        // 裝置文章認領：未認領文章寫入自己的 uid
-        || (isSchoolUser() && resource.data.ownerUid == null
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerUid', 'updatedAt'])
-            && request.resource.data.ownerUid == request.auth.uid)
         // 按讚：只能把 likes 加一或減一
         || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes'])
             && (request.resource.data.likes == resource.data.likes + 1
@@ -57,7 +51,7 @@ service cloud.firestore {
             && request.resource.data.status == 'hidden'
             && request.resource.data.reportCount >= 3);
       allow delete: if canContent()
-        || (isSchoolUser() && resource.data.ownerUid == request.auth.uid);
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
     }
 
     // 外部參考分數（管理員手動匯入）：只存課程對應與甜/涼/推、來源連結，
@@ -81,7 +75,7 @@ service cloud.firestore {
 
     // 使用者資料（按讚/收藏/認領清單）：只有本人可讀寫
     match /users/{uid} {
-      allow read, write: if isSchoolUser() && request.auth.uid == uid;
+      allow read, write: if isSignedIn() && request.auth.uid == uid;
     }
 
     // 彙總與快照：免費版前端即時計算、不使用這些集合；保留唯讀規則供升級 Blaze 後使用
