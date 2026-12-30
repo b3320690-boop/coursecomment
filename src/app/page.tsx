@@ -45,7 +45,7 @@ export default function Home() {
           {results.length === 0 && <p className="muted">找不到符合的課程。</p>}
           <div className="card-grid">
           {results.map((c) => (
-            <CourseCard key={c.id} course={c} a={byCourse.get(c.id)!} fav={data.favs.has(c.id)}
+            <CourseCard key={c.id} course={c} a={byCourse.get(c.id)!} ext={data.externalByCourse.get(c.id)} fav={data.favs.has(c.id)}
               onFav={() => { toggleFav(c.id); data.refresh(); }} />
           ))}
           </div>
@@ -54,7 +54,7 @@ export default function Home() {
       <h2>熱門課程</h2>
       <div className="card-grid">
       {hot.map((c) => (
-        <CourseCard key={c.id} course={c} a={hotAgg(c.id)} fav={data.favs.has(c.id)}
+        <CourseCard key={c.id} course={c} a={hotAgg(c.id)} ext={data.externalByCourse.get(c.id)} fav={data.favs.has(c.id)}
           onFav={() => { toggleFav(c.id); data.refresh(); }} />
       ))}
       </div>

@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.1.1";
+export const APP_VERSION = "1.1.2";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.1.2",
+    date: "2026-12-30",
+    title: "匯入的外部參考分數在卡片也看得到",
+    items: [
+      "管理員匯入的外部參考分數，除了課程頁，現在首頁搜尋、進階搜尋、收藏與老師頁的課程卡片也會標示（外部參考推／甜／涼與筆數）。",
+      "外部參考分數與站內評價分開標示，不計入站內平均與排行榜，維持不變。",
+    ],
+  },
   {
     version: "1.1.1",
     date: "2026-12-30",

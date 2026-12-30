@@ -6,6 +6,10 @@ import { getDb, firebaseEnabled } from "./firebase";
 import { REPORT_HIDE_THRESHOLD } from "./types";
 import { checkClientRateLimit } from "./ratelimit";
 import { setCourseAliases, resolveCourseId, ensureCourseAliases, type CourseAliases } from "./catalogAliases";
+import { loadActiveExternalScores } from "./externalScores";
+import { aggregateExternalScores } from "./manualImport";
+
+export type ExternalAggregate = ReturnType<typeof aggregateExternalScores>;
 
 const LS = { reviews: "hkt-reviews-v1", device: "hkt-device", likes: "hkt-likes", favs: "hkt-favs", reports: "hkt-reports" };
 const read = <T,>(k: string, fallback: T): T => {
@@ -29,6 +33,8 @@ export interface AppData {
   loading: boolean;
   catalogSource: "api" | "sample";
   aliases: CourseAliases;
+  /** 外部參考分數（匯入）依課程彙總，與站內評價分開、不計入平均與排行榜 */
+  externalByCourse: Map<string, ExternalAggregate>;
   resolveCourseId: (id: string | null | undefined) => string | null;
   refresh: () => void;
 }
@@ -43,6 +49,7 @@ export function useAppData(): AppData {
   const [loading, setLoading] = useState(true);
   const [catalogSource, setCatalogSource] = useState<"api" | "sample">("sample");
   const [aliases, setAliases] = useState<CourseAliases>({});
+  const [externalByCourse, setExternalByCourse] = useState<Map<string, ExternalAggregate>>(new Map());
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -83,11 +90,21 @@ export function useAppData(): AppData {
       } else {
         setReviews(read<Review[]>(LS.reviews, SAMPLE_REVIEWS).map((r) => ({ ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId })));
       }
+      // 外部參考分數：卡片與課程頁標示用；讀取失敗不擋主畫面
+      try {
+        const ext = await loadActiveExternalScores();
+        const grouped = new Map<string, typeof ext>();
+        for (const s of ext) {
+          if (!s.courseId) continue;
+          grouped.set(s.courseId, [...(grouped.get(s.courseId) ?? []), s]);
+        }
+        setExternalByCourse(new Map([...grouped].map(([id, list]) => [id, aggregateExternalScores(list)])));
+      } catch { /* 外部參考讀不到時卡片就不標示 */ }
       setLoading(false);
     })();
   }, [tick]);
 
-  return { courses, reviews, likes, favs, reports, device, loading, catalogSource, aliases, resolveCourseId, refresh: useCallback(() => setTick((t) => t + 1), []) };
+  return { courses, reviews, likes, favs, reports, device, loading, catalogSource, aliases, externalByCourse, resolveCourseId, refresh: useCallback(() => setTick((t) => t + 1), []) };
 }
 
 function saveLocalReviews(reviews: Review[]) { write(LS.reviews, reviews); }

@@ -34,6 +34,24 @@ export async function loadExternalScores(): Promise<ExternalScore[]> {
   return norm(snap.docs.map((d) => ({ ...(d.data() as ExternalScore), id: d.id })));
 }
 
+/** 前台卡片：讀全部 active 外部參考分數（供首頁/搜尋/收藏/老師頁卡片標示）。
+ * 與站內評價分開顯示，不計入平均與排行榜。courseId 已解析為合併後 id。 */
+export async function loadActiveExternalScores(): Promise<ExternalScore[]> {
+  await ensureCourseAliases();
+  const norm = (list: ExternalScore[]) =>
+    list.filter((s) => s.status === "active" && s.courseId)
+      .map((s) => ({ ...s, courseId: resolveCourseId(s.courseId) }));
+  if (!firebaseEnabled) return norm(readLocal());
+  const { collection, getDocs, query, where, orderBy, limit } = await import("firebase/firestore");
+  const snap = await getDocs(query(
+    collection(getDb()!, "externalScores"),
+    where("status", "==", "active"),
+    orderBy("createdAt", "desc"),
+    limit(500)
+  ));
+  return norm(snap.docs.map((d) => ({ ...(d.data() as ExternalScore), id: d.id })));
+}
+
 /** 課程頁：只讀該課程 active 的外部參考分數。 */
 export async function loadExternalScoresForCourse(courseId: string): Promise<ExternalScore[]> {
   await ensureCourseAliases();

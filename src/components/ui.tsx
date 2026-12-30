@@ -22,6 +22,7 @@ export function ToastHost() {
   return msg ? <div className="toast" role="status">{msg}</div> : null;
 }
 import type { Aggregate, Course, Review } from "@/lib/types";
+import type { ExternalAggregate } from "@/lib/store";
 import { SCORE_META } from "@/lib/types";
 import { fmt } from "@/lib/aggregate";
 
@@ -69,7 +70,7 @@ export function ScoreBadges({ a }: { a: Aggregate }) {
   );
 }
 
-export function CourseCard({ course, a, fav, onFav }: { course: Course; a: Aggregate; fav: boolean; onFav: () => void }) {
+export function CourseCard({ course, a, ext, fav, onFav }: { course: Course; a: Aggregate; ext?: ExternalAggregate; fav: boolean; onFav: () => void }) {
   return (
     <div className="card course-card">
       <a href={`/courses/${encodeURIComponent(course.id)}/`} className="course-main">
@@ -77,6 +78,11 @@ export function CourseCard({ course, a, fav, onFav }: { course: Course; a: Aggre
         <div className="muted">{course.teacher}・{course.dept}{course.semester ? `・最近開課 ${course.semester}` : ""}</div>
         <ScoreBadges a={a} />
         <span className="muted small">{a.count} 則評價</span>
+        {ext && ext.count > 0 && (
+          <span className="badge" style={{ display: "block", marginTop: 6, width: "fit-content" }}>
+            外部參考 推 {fmt(ext.push)}・甜 {fmt(ext.sweet)}・涼 {fmt(ext.cool)}（{ext.count} 筆）
+          </span>
+        )}
       </a>
       <div className="push-score">
         <div className="push-num">{fmt(a.push)}</div>

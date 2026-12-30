@@ -44,6 +44,9 @@ export default function CoursePage() {
         <div>
           <ScoreBadges a={a} />
           <div className="muted small" style={{ marginTop: 6 }}>{a.count} 則評價</div>
+          {a.count === 0 && ext.count > 0 && (
+            <div className="small" style={{ marginTop: 6 }}>站內尚無評價；下方有外部參考分數（推 {fmt(ext.push)}）</div>
+          )}
         </div>
         <div className="push-score">
           <div className="push-num">{fmt(a.push)}</div>

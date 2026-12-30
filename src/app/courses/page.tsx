@@ -91,7 +91,7 @@ function AdvancedSearch() {
       <p className="muted small">共 {list.length} 門課</p>
       <div className="card-grid">
       {list.slice(0, shown).map((c) => (
-        <CourseCard key={c.id} course={c} a={byCourse.get(c.id)!} fav={data.favs.has(c.id)}
+        <CourseCard key={c.id} course={c} a={byCourse.get(c.id)!} ext={data.externalByCourse.get(c.id)} fav={data.favs.has(c.id)}
           onFav={() => { toggleFav(c.id); data.refresh(); }} />
       ))}
       </div>

@@ -31,7 +31,7 @@ export default function TeacherPage() {
       <div className="card-grid">
       {courses.map((c) => (
         <CourseCard key={c.id} course={c}
-          a={aggregate(data.reviews.filter((r) => r.courseId === c.id))}
+          a={aggregate(data.reviews.filter((r) => r.courseId === c.id))} ext={data.externalByCourse.get(c.id)}
           fav={data.favs.has(c.id)} onFav={() => { toggleFav(c.id); data.refresh(); }} />
       ))}
       </div>
