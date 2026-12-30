@@ -1,5 +1,8 @@
 "use client";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  MANUAL_IMPORT_DRAFT_KEY, saveDraft, loadDraft, clearDraft, formatDraftTime,
+} from "@/lib/drafts";
 import type { Course, ExternalScore } from "@/lib/types";
 import {
   parseManualImport, matchCourses, autoMatch, externalScoreKey,
@@ -14,6 +17,15 @@ import type { PrivateNote } from "@/lib/types";
 
 interface Draft extends ImportCandidate {
   courseId: string | null;
+}
+
+/** 手動匯入草稿（只存這台裝置的 localStorage，刷新不遺失；儲存成功後清除）。 */
+interface ManualImportDraft {
+  text: string;
+  sourceUrl: string;
+  sourceLabel: string;
+  semester: string;
+  drafts: Draft[];
 }
 
 const fmtScore = (v: number | null) => (v == null ? "—" : v.toFixed(1));
@@ -200,6 +212,51 @@ export default function ManualImport({
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [parsing, setParsing] = useState(false);
+  const [restoredAt, setRestoredAt] = useState<number | null>(null);
+  const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
+  const draftHydrated = useRef(false);
+
+  // 還原草稿（只在進頁面時讀一次；還原完成前不自動暫存，避免空表單覆蓋草稿）
+  useEffect(() => {
+    const stored = loadDraft<ManualImportDraft>(MANUAL_IMPORT_DRAFT_KEY);
+    if (stored) {
+      const d = stored.data;
+      setText(typeof d.text === "string" ? d.text : "");
+      setSourceUrl(typeof d.sourceUrl === "string" ? d.sourceUrl : "");
+      setSourceLabel(typeof d.sourceLabel === "string" && d.sourceLabel ? d.sourceLabel : "Dcard");
+      setSemester(typeof d.semester === "string" ? d.semester : "");
+      setDrafts(Array.isArray(d.drafts) ? d.drafts : []);
+      setRestoredAt(stored.savedAt);
+      setDraftSavedAt(stored.savedAt);
+    }
+    draftHydrated.current = true;
+  }, []);
+
+  // 自動暫存（debounce 500ms）：文章、來源、學期與候選清單（含對應選擇）都存
+  useEffect(() => {
+    if (!draftHydrated.current) return;
+    const empty = !text.trim() && drafts.length === 0 && !sourceUrl.trim() &&
+      !semester.trim() && (sourceLabel.trim() === "" || sourceLabel.trim() === "Dcard");
+    const t = setTimeout(() => {
+      if (empty) {
+        clearDraft(MANUAL_IMPORT_DRAFT_KEY);
+        setDraftSavedAt(null);
+      } else {
+        const savedAt = saveDraft<ManualImportDraft>(MANUAL_IMPORT_DRAFT_KEY, {
+          text, sourceUrl, sourceLabel, semester, drafts,
+        });
+        if (savedAt) setDraftSavedAt(savedAt);
+      }
+    }, 500);
+    return () => clearTimeout(t);
+  }, [text, sourceUrl, sourceLabel, semester, drafts]);
+
+  const clearImportDraft = useCallback(() => {
+    clearDraft(MANUAL_IMPORT_DRAFT_KEY);
+    setText(""); setSourceUrl(""); setSourceLabel("Dcard"); setSemester("");
+    setDrafts([]); setRestoredAt(null); setDraftSavedAt(null);
+    setMessage("已清除暫存草稿。");
+  }, []);
 
   // 目錄索引只建一次（目錄陣列換新才重建），對應與搜尋都重用
   const courseIndex = useMemo(() => buildCourseIndex(courses), [courses]);
@@ -310,8 +367,11 @@ export default function ManualImport({
           ? `；重複跳過：分數 ${result.duplicates.length} 筆、內文 ${noteResult.duplicates.length} 筆。` : "。") +
         (result.saved.some((s) => s.status === "pending") ? "未對應課程者標記為待對應，可在評價整理補對應。" : "")
       );
+      // 儲存成功：清除草稿與表單，避免刷新後又還原已匯入的內容
+      clearDraft(MANUAL_IMPORT_DRAFT_KEY);
       setDrafts([]);
-      setText("");
+      setText(""); setSourceUrl(""); setSourceLabel("Dcard"); setSemester("");
+      setRestoredAt(null); setDraftSavedAt(null);
       await reload();
     } catch {
       setMessage("儲存失敗，請確認管理員權限與 Firebase 設定後再試。");
@@ -326,6 +386,18 @@ export default function ManualImport({
         分數（含甜／涼／料／推）會以「外部參考分數」公開，並與站內評價合併計算平均與排行榜（標示來源組成）；
         <b>評價內文只存進後台「評價整理」私人筆記，前台不顯示、一般使用者看不到</b>。
       </p>
+      {restoredAt != null && (
+        <p className="small" role="status">
+          已還原暫存草稿（{formatDraftTime(restoredAt)}），刷新不會遺失。
+          <button className="text-btn" onClick={clearImportDraft}>清除草稿</button>
+        </p>
+      )}
+      {restoredAt == null && draftSavedAt != null && (
+        <p className="small muted" role="status">
+          草稿已自動暫存於此裝置（{formatDraftTime(draftSavedAt)}），刷新不會遺失。
+          <button className="text-btn" onClick={clearImportDraft}>清除草稿</button>
+        </p>
+      )}
       <label>文章文字（分數公開顯示，評價內文只存後台私人整理）</label>
       <textarea rows={8} value={text} onChange={(e) => setText(e.target.value)}
         placeholder={"例如：\n傅安德 醫學學術英文表達\n甜度 5/5 涼度 4.5/5 推薦度 5/5\n\n或整篇心得文也可以：\n台灣海岸環境 曾以帆\n修課成績：A+\n推薦程度：5/5\n要點名，作業不多…（心得段落會存進後台私人整理）"} />

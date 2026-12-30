@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.2.1";
+export const APP_VERSION = "1.2.2";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.2.2",
+    date: "2026-12-30",
+    title: "草稿暫存，刷新不遺失",
+    items: [
+      "匯入與填寫評論加入草稿暫存，刷新不遺失：填到一半重新整理或離開再回來，會自動還原並顯示暫存時間，也可以手動清除草稿。",
+      "草稿只存在你這台裝置的瀏覽器裡，不會上傳；送出評論或匯入儲存成功後，草稿會自動清除。",
+    ],
+  },
   {
     version: "1.2.1",
     date: "2026-12-30",

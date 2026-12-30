@@ -1,5 +1,8 @@
 "use client";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  POST_NEW_DRAFT_KEY, postEditDraftKey, saveDraft, loadDraft, clearDraft, formatDraftTime,
+} from "@/lib/drafts";
 import { useSearchParams } from "next/navigation";
 import { useAppData, upsertReview } from "@/lib/store";
 import type { Course, Review, ScoreKey } from "@/lib/types";
@@ -9,6 +12,22 @@ import { findExistingReview } from "@/lib/account";
 import { checkClientRateLimit } from "@/lib/ratelimit";
 
 const VALUES = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+
+/** 填寫評論草稿（只存這台裝置的 localStorage；新增與編輯分開存，送出成功後清除）。 */
+interface PostDraft {
+  courseId: string | null;
+  mode: "quick" | "full";
+  scores: Record<ScoreKey, number | null>;
+  pushTouched: boolean;
+  identity: "anonymous" | "nickname";
+  nickname: string;
+  text: string;
+  teaching: string;
+  grading: string;
+  suitableFor: string;
+  tags: string;
+  checks: { homework: boolean; report: boolean; exam: boolean; attendance: boolean; group: boolean };
+}
 
 function ScorePicker({ k, value, onChange }: { k: ScoreKey; value: number | null; onChange: (v: number) => void }) {
   return (
@@ -44,12 +63,42 @@ function PostForm() {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState<Course | null>(null);
+  const [restoredAt, setRestoredAt] = useState<number | null>(null);
+  const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
+  const draftHydrated = useRef(false);
+  // 新增與編輯草稿分開：編輯以評價 id 為鍵，不會被新增草稿覆蓋
+  const draftKey = editId ? postEditDraftKey(editId) : POST_NEW_DRAFT_KEY;
 
   const editing = editId ? data.reviews.find((r) => r.id === editId) : undefined;
 
   useEffect(() => {
-    if (data.loading) return;
-    if (editing) {
+    if (data.loading || draftHydrated.current) return;
+    const stored = loadDraft<PostDraft>(draftKey);
+    if (stored) {
+      const d = stored.data;
+      const paramCourseId = !editing && params.get("course")
+        ? data.resolveCourseId(params.get("course")) : null;
+      // 從課程頁帶課程進來時，以該課程為準，其餘草稿欄位照常還原
+      const courseId = paramCourseId ?? d.courseId ?? editing?.courseId ?? null;
+      setCourse(data.courses.find((c) => c.id === courseId) ?? null);
+      setMode(d.mode === "quick" ? "quick" : "full");
+      setScores({
+        sweet: d.scores?.sweet ?? null, easy: d.scores?.easy ?? null,
+        content: d.scores?.content ?? null, push: d.scores?.push ?? null,
+      });
+      setPushTouched(!!d.pushTouched);
+      setIdentity(d.identity === "nickname" ? "nickname" : "anonymous");
+      setNickname(d.nickname ?? "");
+      setText(d.text ?? ""); setTeaching(d.teaching ?? "");
+      setGrading(d.grading ?? ""); setSuitableFor(d.suitableFor ?? "");
+      setTags(d.tags ?? "");
+      setChecks({
+        homework: !!d.checks?.homework, report: !!d.checks?.report,
+        exam: !!d.checks?.exam, attendance: !!d.checks?.attendance, group: !!d.checks?.group,
+      });
+      setRestoredAt(stored.savedAt);
+      setDraftSavedAt(stored.savedAt);
+    } else if (editing) {
       setCourse(data.courses.find((c) => c.id === editing.courseId) ?? null);
       setMode(editing.mode);
       setScores({ sweet: editing.sweet, easy: editing.easy, content: editing.content, push: editing.push });
@@ -61,8 +110,67 @@ function PostForm() {
     } else if (params.get("course")) {
       setCourse(data.courses.find((c) => c.id === data.resolveCourseId(params.get("course"))) ?? null);
     }
+    draftHydrated.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.loading]);
+
+  // 自動暫存（debounce 500ms）：課程、模式、分數、身分、心得與勾選都存
+  useEffect(() => {
+    if (!draftHydrated.current || done) return;
+    const empty = !course && scores.sweet == null && scores.easy == null &&
+      scores.content == null && scores.push == null && !nickname.trim() &&
+      !text.trim() && !teaching.trim() && !grading.trim() && !suitableFor.trim() &&
+      !tags.trim() && !Object.values(checks).some(Boolean);
+    // 編輯模式還沒改任何東西時不產生草稿（與原評價相同就視為無草稿）
+    const unchangedEdit = !!editing && mode === editing.mode &&
+      scores.sweet === editing.sweet && scores.easy === editing.easy &&
+      scores.content === editing.content &&
+      (mode === "quick" || pushTouched ? scores.push : null) ===
+        (mode === "quick" || editing.pushSource === "author" ? editing.push : null) &&
+      pushTouched === (editing.pushSource === "author") &&
+      identity === editing.identity && nickname === (editing.nickname ?? "") &&
+      text === (editing.text ?? "") && teaching === (editing.teaching ?? "") &&
+      grading === (editing.grading ?? "") && suitableFor === (editing.suitableFor ?? "") &&
+      tags === editing.tags.join(" ") &&
+      JSON.stringify(checks) === JSON.stringify(editing.checks);
+    const t = setTimeout(() => {
+      if (empty || unchangedEdit) {
+        clearDraft(draftKey);
+        setDraftSavedAt(null);
+      } else {
+        const savedAt = saveDraft<PostDraft>(draftKey, {
+          courseId: course?.id ?? null, mode, scores, pushTouched, identity,
+          nickname, text, teaching, grading, suitableFor, tags, checks,
+        });
+        if (savedAt) setDraftSavedAt(savedAt);
+      }
+    }, 500);
+    return () => clearTimeout(t);
+  }, [draftKey, done, editing, course, mode, scores, pushTouched, identity, nickname,
+    text, teaching, grading, suitableFor, tags, checks]);
+
+  const clearPostDraft = useCallback(() => {
+    clearDraft(draftKey);
+    setRestoredAt(null); setDraftSavedAt(null);
+    if (editing) {
+      // 編輯模式清除草稿 = 回到原評價內容
+      setMode(editing.mode);
+      setScores({ sweet: editing.sweet, easy: editing.easy, content: editing.content, push: editing.push });
+      setPushTouched(editing.pushSource === "author");
+      setIdentity(editing.identity); setNickname(editing.nickname ?? "");
+      setText(editing.text ?? ""); setTeaching(editing.teaching ?? "");
+      setGrading(editing.grading ?? ""); setSuitableFor(editing.suitableFor ?? "");
+      setTags(editing.tags.join(" ")); setChecks(editing.checks);
+    } else {
+      setCourse(null); setQ(""); setMode("full");
+      setScores({ sweet: null, easy: null, content: null, push: null });
+      setPushTouched(false); setIdentity("anonymous"); setNickname("");
+      setText(""); setTeaching(""); setGrading(""); setSuitableFor(""); setTags("");
+      setChecks({ homework: false, report: false, exam: false, attendance: false, group: false });
+    }
+    setError("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey, editing?.id]);
 
   const systemPush = useMemo(() => {
     const { sweet, easy, content } = scores;
@@ -108,6 +216,8 @@ function PostForm() {
     setSubmitting(true);
     try {
       await upsertReview(review, data.reviews);
+      clearDraft(draftKey); // 送出成功清除草稿
+      setRestoredAt(null); setDraftSavedAt(null);
       setDone(course);
       window.scrollTo({ top: 0 });
     } catch (err) {
@@ -145,6 +255,18 @@ function PostForm() {
   return (
     <div className="form-narrow">
       <h1>{editing ? "編輯評價" : "評分"}</h1>
+      {restoredAt != null && (
+        <p className="small" role="status">
+          已還原暫存草稿（{formatDraftTime(restoredAt)}），刷新不會遺失。
+          <button className="text-btn" onClick={clearPostDraft}>清除草稿</button>
+        </p>
+      )}
+      {restoredAt == null && draftSavedAt != null && (
+        <p className="small muted" role="status">
+          草稿已自動暫存於此裝置（{formatDraftTime(draftSavedAt)}），刷新不會遺失。
+          <button className="text-btn" onClick={clearPostDraft}>清除草稿</button>
+        </p>
+      )}
       <h2>1. 選擇課程</h2>
       {course ? (
         <div className="card row between">
@@ -192,7 +314,9 @@ function PostForm() {
         <button className={identity === "nickname" ? "tab active" : "tab"} onClick={() => setIdentity("nickname")}>暱稱</button>
       </div>
       {identity === "nickname" && <input placeholder="顯示暱稱（不代表身分驗證）" value={nickname} onChange={(e) => setNickname(e.target.value)} />}
-      <details style={{ marginTop: 14 }}>
+      <details key={restoredAt ?? "new"} open={restoredAt != null &&
+        !!(text || teaching || grading || suitableFor || tags ||
+          Object.values(checks).some(Boolean))} style={{ marginTop: 14 }}>
         <summary>寫心得與更多欄位（選填）</summary>
         <label>心得</label><textarea rows={4} value={text} onChange={(e) => setText(e.target.value)} />
         <label>上課方式</label><textarea rows={2} value={teaching} onChange={(e) => setTeaching(e.target.value)} />
