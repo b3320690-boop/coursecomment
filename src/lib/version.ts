@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.5.2";
+export const APP_VERSION = "1.5.3";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.5.3",
+    date: "2026-12-31",
+    title: "全站版面佔滿視窗",
+    items: [
+      "電腦版全站頁面改為左右佔滿螢幕視窗（只留邊距），首頁、排行榜、排課、課程頁、進階搜尋、收藏等頁面切換時寬度一致，不再左右留大片空白。",
+      "寬螢幕上課程卡片、排行榜與心得自動多排幾欄，排課課表與清單利用全寬顯示更多資訊。",
+    ],
+  },
   {
     version: "1.5.2",
     date: "2026-12-31",
