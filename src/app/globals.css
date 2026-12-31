@@ -69,11 +69,11 @@ summary { font-weight: 700; cursor: pointer; }
 }
 
 @media (min-width: 1024px) {
-  .container { max-width: 1152px; padding: 24px 24px 48px; }
-  .footer { max-width: 1152px; padding: 0 24px 40px; }
+  .container { max-width: 1400px; padding: 24px 24px 48px; }
+  .footer { max-width: 1400px; padding: 0 24px 40px; }
   .bottom-nav { display: none; }
   .topbar { padding: 0 24px; }
-  .topbar-inner { max-width: 1152px; margin: 0 auto; align-items: center; justify-content: space-between; min-height: 64px; }
+  .topbar-inner { max-width: 1400px; margin: 0 auto; align-items: center; justify-content: space-between; min-height: 64px; }
   .topbar .brand a { font-size: 24px; }
   .top-nav { display: flex; align-items: center; gap: 6px; }
   .top-nav-item { padding: 10px 14px; color: #495057; font-weight: 600; border-radius: 10px; font-size: 16px; }
@@ -108,41 +108,51 @@ summary { font-weight: 700; cursor: pointer; }
 .schedule-row.selected { border-color: #c2255c; background: #fff0f6; }
 .schedule-row.conflict { border-color: #ffa8a8; background: #fff5f5; }
 .timetable-scroll { overflow-x: auto; border: 1px solid #e9ecef; border-radius: 12px; background: #fff; }
-.timetable { display: grid; min-width: 640px; grid-template-rows: 36px repeat(15, 46px); }
+.timetable { display: grid; min-width: 640px; grid-template-rows: 36px repeat(15, 54px); }
 .tt-head { display: flex; align-items: center; justify-content: center; font-weight: 800; border-bottom: 1px solid #e9ecef; background: #f8f9fa; }
-.tt-period { display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; color: #868e96; border-bottom: 1px solid #f1f3f5; }
+.tt-period { position: sticky; left: 0; z-index: 2; background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; color: #868e96; border-bottom: 1px solid #f1f3f5; }
 .tt-period b { font-size: 14px; color: #495057; }
 .tt-cell { border-left: 1px solid #f1f3f5; border-bottom: 1px solid #f1f3f5; }
 .tt-block { position: relative; z-index: 1; align-self: stretch; justify-self: start; border: 1.5px solid #c2255c; border-radius: 10px; padding: 4px 6px; margin-top: 2px; margin-bottom: 2px; cursor: pointer; text-align: left; overflow: hidden; display: flex; flex-direction: column; gap: 1px; font-family: inherit; }
 .tt-block.focused { outline: 3px solid #212529; }
-.tt-block-name { font-weight: 800; font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; }
-.tt-block-meta { font-size: 11px; color: #495057; overflow-wrap: anywhere; }
+.tt-block-name { font-weight: 800; font-size: 13px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.tt-block-meta { font-size: 11px; line-height: 1.35; color: #495057; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (min-width: 1024px) {
-  .schedule-layout { grid-template-columns: minmax(540px, 1.05fr) minmax(430px, .95fr); }
+  .schedule-layout { grid-template-columns: minmax(520px, 5fr) minmax(680px, 7fr); }
   .schedule-left { position: sticky; top: 84px; }
   .timetable { min-width: 0; }
 }
 
-/* ===== 排課頁全寬版面（符合視窗） ===== */
-.container:has(.schedule-page) { max-width: none; padding: 12px 12px 96px; }
+/* ===== 排課頁版面（與全站同一容器寬，切換不跳動） ===== */
 .schedule-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .schedule-head h1 { margin: 0; }
 .schedule-head .back-btn { margin-bottom: 0; }
 .schedule-semester { width: auto; min-width: 170px; font-weight: 800; color: #c2255c; border-color: #f3c6d8; }
 .schedule-note { flex: 1 1 320px; margin: 0; }
 .schedule-page .schedule-stats { margin-top: 12px; }
-@media (min-width: 1024px) {
-  body:has(.schedule-page) .topbar { padding: 0 20px; }
-  body:has(.schedule-page) .topbar-inner { max-width: none; }
-  body:has(.schedule-page) .footer { max-width: none; padding: 0 20px 24px; }
-  .container:has(.schedule-page) { padding: 14px 20px 20px; }
-  .schedule-page { display: flex; flex-direction: column; height: calc(100dvh - 64px - 34px); min-height: 560px; }
-  .schedule-page .schedule-layout { flex: 1; min-height: 0; grid-template-columns: minmax(560px, 1.1fr) minmax(460px, .9fr); }
-  .schedule-left, .schedule-right { overflow-y: auto; min-height: 0; padding-right: 4px; }
-  .schedule-left { position: static; display: flex; flex-direction: column; }
-  .schedule-left .timetable-scroll { flex: 1; min-height: 430px; overflow: auto; }
-  .schedule-left .timetable { height: 100%; grid-template-rows: 36px repeat(15, minmax(42px, 1fr)); }
-  .schedule-right h2 { margin-top: 0; }
+.schedule-right h2 { margin-top: 0; }
+
+/* ===== 排課清單表格（桌機分欄、手機卡片分行標籤） ===== */
+.schedule-table-wrap { overflow-x: auto; border: 1px solid #e9ecef; border-radius: 12px; background: #fff; }
+.schedule-table { border-collapse: collapse; width: 100%; min-width: 720px; font-size: 13px; }
+.schedule-table th { text-align: left; background: #f8f9fa; color: #495057; font-size: 12px; padding: 8px; border-bottom: 1px solid #e9ecef; white-space: nowrap; position: sticky; top: 0; }
+.schedule-table td { padding: 8px; border-bottom: 1px solid #f1f3f5; vertical-align: top; }
+.schedule-table tr.selected td { background: #fff0f6; }
+.schedule-table tr.conflict td { background: #fff5f5; }
+.schedule-table .col-name { min-width: 150px; }
+.schedule-table .col-push { text-align: center; }
+.schedule-table .push-click { padding: 4px 8px; }
+.schedule-table .push-num { font-size: 22px; }
+.schedule-table .chance-badge { margin-left: 0; white-space: nowrap; }
+@media (max-width: 767px) {
+  .schedule-table { min-width: 0; }
+  .schedule-table thead { display: none; }
+  .schedule-table, .schedule-table tbody, .schedule-table tr, .schedule-table td { display: block; width: 100%; }
+  .schedule-table tr { border-bottom: 8px solid #fafafa; padding: 6px 4px; }
+  .schedule-table td { border-bottom: 0; padding: 3px 8px; display: flex; gap: 10px; align-items: baseline; }
+  .schedule-table td::before { content: attr(data-label); flex: 0 0 64px; color: #868e96; font-size: 12px; font-weight: 700; }
+  .schedule-table td.col-check::before, .schedule-table td.col-name::before { content: none; }
+  .schedule-table .col-push { text-align: left; }
 }
 
 /* ===== 排課點推分看評論抽屜 ===== */

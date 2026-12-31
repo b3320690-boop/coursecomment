@@ -37,6 +37,14 @@ export function sectionSlots(s: CourseSection): Slot[] {
   return out;
 }
 
+/** 教室顯示清理：API 部分教室字串混入時段註記（如「理SC 3004) 一7(理SC 4019)(實驗」），只留不重複的教室代碼。 */
+export function shortRoom(room: string | null | undefined): string {
+  if (!room) return "";
+  const codes = room.match(/[^\s()、，,]+ ?[A-Za-z]{0,4} ?\d{3,4}[A-Za-z]?/g);
+  if (codes?.length) return [...new Set(codes.map((c) => c.trim()))].join("、");
+  return room.replace(/[()]/g, "").trim();
+}
+
 export function scheduleLabel(s: CourseSection): string {
   const parts = DAYS.filter((d) => s.schedule?.[d]).map((d) => `${d}${[...s.schedule[d]].join("、")}`);
   return parts.length ? parts.join("・") : "時間未定";

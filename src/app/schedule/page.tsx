@@ -11,7 +11,7 @@ import { useInviteNotes } from "@/components/invite";
 import type { CourseSection } from "@/lib/types";
 import {
   COLOR_CHOICES, DAYS, PERIODS, PERIOD_INDEX, addSectionWithConfirm, colorChoiceOf,
-  conflictsWith, enrollmentChance, scheduleLabel, sectionColor, sectionSlots,
+  conflictsWith, enrollmentChance, scheduleLabel, sectionColor, sectionSlots, shortRoom,
   semesterLabel, useCourseColors, useSections, useSelectedSectionIds,
 } from "@/lib/schedule";
 
@@ -385,7 +385,7 @@ export default function SchedulePage() {
       ctx.font = "17px sans-serif"; ctx.fillStyle = "#495057";
       const push = aggOf(b.section).push;
       const chance = isCurrent ? enrollmentChance(b.section) : null;
-      ctx.fillText(`${b.section.room ?? ""}${push != null ? `・推 ${push.toFixed(1)}` : ""}${chance != null ? `・選上率 ${chance}%` : ""}`, x + 10, y + 54, w - 16);
+      ctx.fillText(`${shortRoom(b.section.room)}${push != null ? `・推 ${push.toFixed(1)}` : ""}${chance != null ? `・選上率 ${chance}%` : ""}`, x + 10, y + 54, w - 16);
     }
     const a = document.createElement("a");
     a.href = canvas.toDataURL("image/png");
@@ -489,7 +489,7 @@ export default function SchedulePage() {
                               onChange={() => setImportChoices({ ...importChoices, [g.key]: s.id })} />
                             <span className="small">
                               <b>{scheduleLabel(s)}</b>・{s.teacher}・{s.courseNo}
-                              {s.classType ? `・${s.classType}` : ""}{s.room ? `・${s.room}` : ""}
+                              {s.classType ? `・${s.classType}` : ""}{shortRoom(s.room) ? `・${shortRoom(s.room)}` : ""}
                               {aggOf(s).push != null ? `・推 ${aggOf(s).push!.toFixed(1)}` : ""}
                               {selectedSet.has(s.id) ? "（已在課表）" : ""}
                               {optConflicts.length > 0 && (
@@ -594,7 +594,8 @@ export default function SchedulePage() {
                     onClick={() => { setFocusedId(b.section.id); setDrawerId(b.section.id); }}
                     title={`${b.section.nameZh}・${scheduleLabel(b.section)}（點看評論）`}>
                     <span className="tt-block-name">{b.section.nameZh}</span>
-                    <span className="tt-block-meta">{b.section.room ?? ""}{a.push != null ? `・推 ${a.push.toFixed(1)} 💬` : "・看評論 💬"}{chance != null ? `・選上率 ${chance}%` : ""}</span>
+                    {shortRoom(b.section.room) && <span className="tt-block-meta">{shortRoom(b.section.room)}</span>}
+                    <span className="tt-block-meta">{a.push != null ? `推 ${a.push.toFixed(1)} 💬` : "看評論 💬"}{chance != null ? `・選上率 ${chance}%` : ""}</span>
                   </button>
                 );
               })}
@@ -605,7 +606,7 @@ export default function SchedulePage() {
             <div className="card" style={{ marginTop: 12 }}>
               <b>{focused.nameZh}</b>
               <span className="muted">・{focused.teacher}・{focused.courseNo}・{scheduleLabel(focused)}
-                {focused.room ? `・${focused.room}` : ""}・{focused.credit ?? "—"} 學分</span>
+                {shortRoom(focused.room) ? `・${shortRoom(focused.room)}` : ""}・{focused.credit ?? "—"} 學分</span>
               <div style={{ marginTop: 8 }}>{colorSwatches(focused)}</div>
               <div className="row gap wrap" style={{ marginTop: 8 }}>
                 <a className="btn secondary" href={`/courses/${encodeURIComponent(focused.courseId)}/`}>看課程頁</a>
@@ -704,48 +705,57 @@ export default function SchedulePage() {
 
           {(secLoading || data.loading) && <p className="muted">載入課程中…</p>}
           {!secLoading && filtered.length === 0 && <p className="muted">沒有符合條件的班別，換個篩選試試。</p>}
-          <div>
+          <div className="schedule-table-wrap">
+            <table className="schedule-table">
+              <thead><tr>
+                <th>選</th><th>課程</th><th>老師</th><th>時間</th><th>教室</th><th>系所</th>
+                <th>必選修</th><th>學分</th><th>推分</th><th>選上率</th><th>餘額</th>
+              </tr></thead>
+              <tbody>
             {filtered.slice(0, shown).map((s) => {
               const a = aggOf(s);
               const isSel = selectedSet.has(s.id);
               const conflicts = isSel ? [] : conflictsWith(s, selected);
               return (
-                <div key={s.id} className={`schedule-row${conflicts.length ? " conflict" : ""}${isSel ? " selected" : ""}`}>
-                  <input type="checkbox" checked={isSel} onChange={() => toggle(s)}
-                    aria-label={`加入排課：${s.nameZh}`} style={{ width: 22, height: 22, flexShrink: 0 }} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <a href={`/courses/${encodeURIComponent(s.courseId)}/`} className="course-name">{s.nameZh}</a>
-                    <div className="muted small">
-                      {s.courseNo}・{s.teacher}・{(s.depts ?? [s.dept]).join("、")}
-                      {s.classType ? `・${s.classType}` : ""}・{s.compulsoryMixed ? "部分單位必修" : s.compulsory ? "必修" : "選修"}
-                      ・{s.credit ?? "—"} 學分{s.english ? "・英語授課" : ""}
-                    </div>
-                    <div className="small">
-                      <b>{scheduleLabel(s)}</b>{s.room ? `・${s.room}` : ""}
-                      <span className="muted">・選上 {s.enrolled ?? "—"}/{s.capacity ?? "—"}・餘額 {s.remaining ?? "—"}</span>
-                      {chanceBadge(s)}
-                    </div>
-                    {(s.tags?.length ?? 0) > 0 && (
-                      <div className="muted small">{s.tags!.join("、")}</div>
-                    )}
-                    <div className="row wrap gap" style={{ marginTop: 4 }}>
+                <tr key={s.id} className={`${conflicts.length ? "conflict" : ""}${isSel ? " selected" : ""}`}>
+                  <td className="col-check" data-label="選">
+                    <input type="checkbox" checked={isSel} onChange={() => toggle(s)}
+                      aria-label={`加入排課：${s.nameZh}`} style={{ width: 22, height: 22 }} />
+                  </td>
+                  <td className="col-name" data-label="課程">
+                    <a href={`/courses/${encodeURIComponent(s.courseId)}/`} className="course-name" style={{ fontSize: 15 }}>{s.nameZh}</a>
+                    <div className="muted small">{s.courseNo}{s.classType ? `・${s.classType}` : ""}{s.english ? "・英語授課" : ""}</div>
+                    <div className="row wrap gap" style={{ marginTop: 2 }}>
                       <ScoreBadges a={a} />
-                      <span className="muted small">{a.count ? `${a.count} 筆評價` : "尚無評價"}</span>
+                      <span className="muted small">{a.count ? `${a.count} 筆` : "尚無評價"}</span>
                     </div>
+                    {(s.tags?.length ?? 0) > 0 && <div className="muted small">{s.tags!.join("、")}</div>}
                     {conflicts.length > 0 && (
                       <div className="small" style={{ color: "#c92a2a", fontWeight: 700 }}>
-                        ⚠ 與已選「{conflicts.map((c) => c.nameZh).join("、")}」衝堂（勾選可強制加入）
+                        ⚠ 與「{conflicts.map((c) => c.nameZh).join("、")}」衝堂（勾選可強制加入）
                       </div>
                     )}
-                  </div>
-                  <button type="button" className="push-score push-click" onClick={() => setDrawerId(s.id)}
-                    aria-label={`看 ${s.nameZh} 評論`} title="點看課程評論">
-                    <span className="push-num">{fmt(a.push)}</span>
-                    <span className="push-click-label">推・看評論 💬</span>
-                  </button>
-                </div>
+                  </td>
+                  <td data-label="老師">{s.teacher}</td>
+                  <td data-label="時間"><b>{scheduleLabel(s)}</b></td>
+                  <td data-label="教室">{shortRoom(s.room) || "—"}</td>
+                  <td data-label="系所">{(s.depts ?? [s.dept]).join("、")}</td>
+                  <td data-label="必選修">{s.compulsoryMixed ? "部分必修" : s.compulsory ? "必修" : "選修"}</td>
+                  <td data-label="學分">{s.credit ?? "—"}</td>
+                  <td className="col-push" data-label="推分">
+                    <button type="button" className="push-score push-click" onClick={() => setDrawerId(s.id)}
+                      aria-label={`看 ${s.nameZh} 評論`} title="點看課程評論">
+                      <span className="push-num">{fmt(a.push)}</span>
+                      <span className="push-click-label">看評論 💬</span>
+                    </button>
+                  </td>
+                  <td data-label="選上率">{chanceBadge(s) ?? "—"}</td>
+                  <td data-label="餘額">{s.remaining ?? "—"}<div className="muted small">選上 {s.enrolled ?? "—"}/{s.capacity ?? "—"}</div></td>
+                </tr>
               );
             })}
+              </tbody>
+            </table>
           </div>
           {shown < filtered.length && (
             <button className="btn secondary" style={{ width: "100%" }} onClick={() => setShown(shown + PAGE)}>

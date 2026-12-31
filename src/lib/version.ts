@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.5.1";
+export const APP_VERSION = "1.5.2";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,16 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.5.2",
+    date: "2026-12-31",
+    title: "版面寬度統一、排課資訊表格化",
+    items: [
+      "全站頁面寬度統一，排課頁與評分、排行榜等頁面切換時左右寬度不再跳動。",
+      "排課清單改表格分欄：課程、老師、時間、教室、系所、必選修、學分、推分、選上率、餘額分開對齊顯示，手機版改卡片分行標籤。",
+      "修正課表色塊文字溢出：課名、教室、推分分行顯示，長教室字串自動清理，節次欄固定不重疊。",
+    ],
+  },
   {
     version: "1.5.1",
     date: "2026-12-31",
