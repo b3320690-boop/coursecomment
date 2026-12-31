@@ -5,6 +5,8 @@ import { useAppData } from "@/lib/store";
 import { aggregateByCourse, EMPTY_AGGREGATE, fmt } from "@/lib/aggregate";
 import { ScoreBadges, showToast } from "@/components/ui";
 import { BackButton } from "@/components/back";
+import { CourseReviewsDrawer } from "@/components/course-reviews-drawer";
+import { useInviteNotes } from "@/components/invite";
 import type { CourseSection } from "@/lib/types";
 import {
   DAYS, PERIODS, PERIOD_INDEX, addSectionWithConfirm, conflictsWith, scheduleLabel,
@@ -74,11 +76,14 @@ export default function SchedulePage() {
   const changeSemester = (sem: string) => {
     setSemester(sem);
     setFocusedId(null);
+    setDrawerId(null);
     setShown(PAGE);
     try { localStorage.setItem(SEM_LS_KEY, sem); } catch { /* ignore */ }
   };
   const [weekend, setWeekend] = useState(false);
   const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [drawerId, setDrawerId] = useState<string | null>(null);
+  const invite = useInviteNotes();
   const [q, setQ] = useState("");
   const [dept, setDept] = useState("");
   const [compulsory, setCompulsory] = useState("");
@@ -105,6 +110,7 @@ export default function SchedulePage() {
   const days = weekend ? DAYS : DAYS.slice(0, 5);
   const blocks = useMemo(() => buildBlocks(selected, days), [selected, days]);
   const focused = selected.find((s) => s.id === focusedId) ?? null;
+  const drawerSection = sections.find((s) => s.id === drawerId) ?? null;
   const weekendSelected = selected.filter((s) => s.schedule?.六 || s.schedule?.日).length;
 
   const stats = useMemo(() => {
@@ -234,7 +240,7 @@ export default function SchedulePage() {
           ))}
         </select>
         <p className="muted small schedule-note">
-          勾選加入左邊課表；推分與甜涼料是該課程（同課不同班別合併）的合併平均。
+          勾選加入左邊課表；點推分可直接看課程評論，不用離開排課頁。推分與甜涼料是該課程（同課不同班別合併）的合併平均。
           已選依學期分開存在這台裝置，刷新保留。實際選課以學校系統為準。
           {!isCurrent && semester && "歷史學期沒有即時選課人數，顯示「—」。"}
           {secData?.source === "sample" && !secLoading && <span className="demo-tag">範例班別（尚未同步真實目錄）</span>}
@@ -291,10 +297,10 @@ export default function SchedulePage() {
                       marginLeft: `calc(${(100 / b.lanes) * b.lane}% + 2px)`,
                       width: `calc(${100 / b.lanes}% - 4px)`,
                     }}
-                    onClick={() => setFocusedId(focusedId === b.section.id ? null : b.section.id)}
-                    title={`${b.section.nameZh}・${scheduleLabel(b.section)}`}>
+                    onClick={() => { setFocusedId(b.section.id); setDrawerId(b.section.id); }}
+                    title={`${b.section.nameZh}・${scheduleLabel(b.section)}（點看評論）`}>
                     <span className="tt-block-name">{b.section.nameZh}</span>
-                    <span className="tt-block-meta">{b.section.room ?? ""}{a.push != null ? `・推 ${a.push.toFixed(1)}` : ""}</span>
+                    <span className="tt-block-meta">{b.section.room ?? ""}{a.push != null ? `・推 ${a.push.toFixed(1)} 💬` : "・看評論 💬"}</span>
                   </button>
                 );
               })}
@@ -318,7 +324,10 @@ export default function SchedulePage() {
               {selected.map((s) => (
                 <p key={s.id} className="small row between gap">
                   <span><b>{s.courseNo}</b> {s.nameZh}・{s.teacher}・{scheduleLabel(s)}
-                    {aggOf(s).push != null ? `・推 ${aggOf(s).push!.toFixed(1)}` : ""}</span>
+                    <button type="button" className="push-link" onClick={() => setDrawerId(s.id)}
+                      aria-label={`看 ${s.nameZh} 評論`}>
+                      {aggOf(s).push != null ? `推 ${aggOf(s).push!.toFixed(1)}` : "看評論"} 💬
+                    </button></span>
                   <button className="text-btn" style={{ color: "#c92a2a" }} onClick={() => toggle(s)}>移除</button>
                 </p>
               ))}
@@ -407,10 +416,11 @@ export default function SchedulePage() {
                       </div>
                     )}
                   </div>
-                  <div className="push-score">
-                    <div className="push-num">{fmt(a.push)}</div>
-                    <div className="muted small">推</div>
-                  </div>
+                  <button type="button" className="push-score push-click" onClick={() => setDrawerId(s.id)}
+                    aria-label={`看 ${s.nameZh} 評論`} title="點看課程評論">
+                    <span className="push-num">{fmt(a.push)}</span>
+                    <span className="push-click-label">推・看評論 💬</span>
+                  </button>
                 </div>
               );
             })}
@@ -425,6 +435,11 @@ export default function SchedulePage() {
           </p>
         </section>
       </div>
+      {drawerSection && (
+        <CourseReviewsDrawer key={drawerSection.courseId} section={drawerSection} a={aggOf(drawerSection)}
+          data={data} invite={invite} isSelected={selectedSet.has(drawerSection.id)}
+          onToggle={() => toggle(drawerSection)} onClose={() => setDrawerId(null)} />
+      )}
     </div>
   );
 }

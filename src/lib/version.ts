@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.4.1";
+export const APP_VERSION = "1.4.2";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.4.2",
+    date: "2026-12-31",
+    title: "排課點推分看評論",
+    items: [
+      "排課清單與課表色塊的推分可以點，點了直接在排課頁打開評論抽屜，看推分與甜／涼／料、評價心得與外部參考來源，不用離開排課頁、已選和捲動位置都不會遺失。",
+      "抽屜裡也能直接加入或移除排課，或前往完整課程頁；尚無評價的課會顯示去評分入口。",
+    ],
+  },
   {
     version: "1.4.1",
     date: "2026-12-31",

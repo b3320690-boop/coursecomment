@@ -144,3 +144,15 @@ summary { font-weight: 700; cursor: pointer; }
   .schedule-left .timetable { height: 100%; grid-template-rows: 36px repeat(15, minmax(42px, 1fr)); }
   .schedule-right h2 { margin-top: 0; }
 }
+
+/* ===== 排課點推分看評論抽屜 ===== */
+.push-click { display: flex; flex-direction: column; align-items: center; gap: 2px; background: #fff0f6; border: 1.5px solid #f3c6d8; border-radius: 12px; padding: 8px 10px; cursor: pointer; font-family: inherit; flex-shrink: 0; }
+.push-click:hover, .push-click:focus-visible { border-color: #c2255c; background: #ffe3ee; outline: none; }
+.push-click-label { font-size: 12px; font-weight: 800; color: #c2255c; white-space: nowrap; }
+.push-link { background: none; border: 0; cursor: pointer; font: inherit; font-weight: 800; color: #c2255c; padding: 2px 4px; text-decoration: underline; }
+.drawer-backdrop { position: fixed; inset: 0; background: rgba(33,37,41,.45); z-index: 60; }
+.drawer { position: absolute; top: 0; right: 0; bottom: 0; width: min(560px, 100vw); background: #fafafa; overflow-y: auto; padding: 16px 16px 40px; box-shadow: -8px 0 32px rgba(0,0,0,.25); animation: drawer-in .18s ease-out; }
+@keyframes drawer-in { from { transform: translateX(40px); opacity: .6; } to { transform: none; opacity: 1; } }
+.drawer-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; position: sticky; top: -16px; background: #fafafa; padding: 16px 0 8px; margin-top: -16px; z-index: 1; }
+.drawer-close { background: #fff; border: 1.5px solid #dee2e6; border-radius: 999px; width: 44px; height: 44px; font-size: 18px; font-weight: 800; color: #c2255c; cursor: pointer; flex-shrink: 0; }
+.drawer-close:hover { background: #fff0f6; border-color: #c2255c; }
