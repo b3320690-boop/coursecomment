@@ -4,7 +4,9 @@ import { useSearchParams } from "next/navigation";
 import { useAppData, toggleFav } from "@/lib/store";
 import { aggregateByCourse, EMPTY_AGGREGATE, hotScore } from "@/lib/aggregate";
 import { CourseCard } from "@/components/ui";
+import { BackButton } from "@/components/back";
 import { useInviteNotes } from "@/components/invite";
+import { useSessionState } from "@/lib/navState";
 import type { ScoreKey } from "@/lib/types";
 import { SCORE_META } from "@/lib/types";
 
@@ -15,13 +17,22 @@ function AdvancedSearch() {
   const params = useSearchParams();
   const data = useAppData();
   const invite = useInviteNotes();
-  const [q, setQ] = useState(params.get("q") ?? "");
-  const [dept, setDept] = useState("");
-  const [compulsory, setCompulsory] = useState("");
-  const [semester, setSemester] = useState("");
-  const [min, setMin] = useState<Record<ScoreKey, string>>({ sweet: "", easy: "", content: "", push: "" });
-  const [sort, setSort] = useState<SortKey>("push");
-  const [shown, setShown] = useState(PAGE);
+  // 返回列表時還原關鍵字與篩選（網址帶 q 時以網址為準）
+  const [saved, setSaved] = useSessionState("courses-filters", {
+    q: "", dept: "", compulsory: "", semester: "",
+    min: { sweet: "", easy: "", content: "", push: "" } as Record<ScoreKey, string>,
+    sort: "push" as SortKey, shown: PAGE,
+  });
+  const [paramQ, setParamQ] = useState<string | null>(params.get("q"));
+  const q = paramQ ?? saved.q;
+  const { dept, compulsory, semester, min, sort, shown } = saved;
+  const setQ = (v: string) => { setParamQ(null); setSaved({ ...saved, q: v }); };
+  const setDept = (v: string) => setSaved({ ...saved, dept: v });
+  const setCompulsory = (v: string) => setSaved({ ...saved, compulsory: v });
+  const setSemester = (v: string) => setSaved({ ...saved, semester: v });
+  const setMin = (v: Record<ScoreKey, string>) => setSaved({ ...saved, min: v });
+  const setSort = (v: SortKey) => setSaved({ ...saved, sort: v });
+  const setShown = (v: number) => setSaved({ ...saved, shown: v });
   const [filtersOpen, setFiltersOpen] = useState(false);
   // 桌機寬度預設展開篩選（左側欄）；手機維持收合
   useEffect(() => { if (window.innerWidth >= 1024) setFiltersOpen(true); }, []);
@@ -55,6 +66,7 @@ function AdvancedSearch() {
 
   return (
     <div>
+      <BackButton />
       <h1>{q.trim() ? "搜尋結果" : "進階搜尋"}</h1>
       <input placeholder="關鍵字：課名或老師" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="search-layout">

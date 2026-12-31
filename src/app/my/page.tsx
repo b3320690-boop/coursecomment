@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { BackButton } from "@/components/back";
 import { useAppData, deleteReview, toggleLike, reportReview } from "@/lib/store";
 import { useAuthState, signOutUser } from "@/lib/auth";
 import { isMine } from "@/lib/account";
@@ -14,6 +15,7 @@ export default function MyPage() {
   const mine = data.reviews.filter((r) => isMine(r, uid, data.device));
   return (
     <div>
+      <BackButton />
       <h1>我的</h1>
       <p className="muted small">不用登入，文章以這台裝置認定（一裝置一門課一則）。</p>
       <p><Link href="/favorites">我的收藏 →</Link>・<Link href="/rules">使用規則</Link>・<Link href="/changelog">更新說明（v{APP_VERSION}）</Link></p>

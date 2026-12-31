@@ -1,6 +1,8 @@
+import { BackButton } from "@/components/back";
 export default function Rules() {
   return (
     <div className="form-narrow">
+      <BackButton />
       <h1>使用規則</h1>
       <ul>
         <li>禁止人身攻擊、歧視與騷擾言論。</li>

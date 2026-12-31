@@ -10,6 +10,7 @@ import { SCORE_META, GRADE_OPTIONS, deptLabel } from "@/lib/types";
 import { useAuthState } from "@/lib/auth";
 import { findExistingReview } from "@/lib/account";
 import { checkClientRateLimit } from "@/lib/ratelimit";
+import { BackButton } from "@/components/back";
 
 const VALUES = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
 
@@ -263,6 +264,7 @@ function PostForm() {
 
   return (
     <div className="form-narrow">
+      <BackButton />
       <h1>{editing ? "編輯評價" : "評分"}</h1>
       {restoredAt != null && (
         <p className="small" role="status">

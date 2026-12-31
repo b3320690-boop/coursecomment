@@ -1,5 +1,6 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useSessionState } from "@/lib/navState";
 import Link from "next/link";
 import { useAppData, toggleFav, toggleLike, reportReview } from "@/lib/store";
 import { aggregateByCourse, EMPTY_AGGREGATE, hotScore } from "@/lib/aggregate";
@@ -9,7 +10,7 @@ import { useInviteNotes, noteAsReview } from "@/components/invite";
 export default function Home() {
   const data = useAppData();
   const invite = useInviteNotes();
-  const [q, setQ] = useState("");
+  const [q, setQ] = useSessionState("home-q", "");
   // 有邀請權限時課程卡顯示最新心得摘要（外部匯入/站內同樣式）；無權限不顯示
   const previewOf = (courseId: string) => {
     if (!invite.allowed) return undefined;

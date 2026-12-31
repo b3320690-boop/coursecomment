@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { BackButton } from "@/components/back";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { signInAdmin, signOutUser, useAuthState } from "@/lib/auth";
@@ -32,6 +33,7 @@ export default function LoginPage() {
 
   return (
     <div className="form-narrow">
+      <BackButton />
       <h1>管理員登入</h1>
       <p className="muted">
         一般使用者不需要登入，發文、按讚、收藏都可以直接用。

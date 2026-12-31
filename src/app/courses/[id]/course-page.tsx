@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useAppData, toggleFav, toggleLike, reportReview } from "@/lib/store";
 import { aggregate, countLabel, fmt } from "@/lib/aggregate";
 import { ReviewCard, ScoreBadges, showToast } from "@/components/ui";
+import { BackButton } from "@/components/back";
 import { deptLabel, gradeDistribution, type ExternalScore } from "@/lib/types";
 import { loadExternalScoresForCourse } from "@/lib/externalScores";
 import { aggregateExternalScores } from "@/lib/manualImport";
@@ -42,11 +43,12 @@ export default function CoursePage() {
     external.filter((x) => x.status === "active").map((x) => x.grade)
   );
 
-  if (data.loading) return <p className="muted">載入中…</p>;
-  if (!course) return <p>找不到這門課。<Link href="/courses">回進階搜尋</Link></p>;
+  if (data.loading) return <div><BackButton /><p className="muted">載入中…</p></div>;
+  if (!course) return <div><BackButton /><p>找不到這門課。<Link href="/courses">回進階搜尋</Link></p></div>;
 
   return (
     <div>
+      <BackButton />
       <h1>{course.nameZh}</h1>
       <p className="muted">
         <a href={`/teachers/${encodeURIComponent(course.teacher)}/`} style={{ color: "#c2255c", fontWeight: 700 }}>{course.teacher}</a>

@@ -1,14 +1,16 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useSessionState } from "@/lib/navState";
 import { useAppData } from "@/lib/store";
 import { aggregateByCourse, aggregateByTeacher, countLabel, fmt } from "@/lib/aggregate";
 import { RANKING_MIN_REVIEWS } from "@/lib/types";
+import { BackButton } from "@/components/back";
 
 const TOP_N = 50;
 
 export default function Rankings() {
   const data = useAppData();
-  const [tab, setTab] = useState<"courses" | "teachers">("courses");
+  const [tab, setTab] = useSessionState<"courses" | "teachers">("rankings-tab", "courses");
 
   // 課程/老師排行各算一次並 memoize：切換分頁只切顯示，不重算、不重新 fetch。
   // 聚合用一次遍歷建索引（aggregateByCourse/aggregateByTeacher），
@@ -41,6 +43,7 @@ export default function Rankings() {
 
   return (
     <div>
+      <BackButton />
       <h1>排行榜</h1>
       <p className="muted small">至少 {RANKING_MIN_REVIEWS} 筆才進榜（站內評價與外部參考合併計算），依推分排序。</p>
       <div className="tabs">

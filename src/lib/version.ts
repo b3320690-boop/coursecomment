@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.3.0";
+export const APP_VERSION = "1.3.1";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.3.1",
+    date: "2026-12-31",
+    title: "新增返回上一頁",
+    items: [
+      "課程、老師、排行榜、搜尋等頁面左上角新增「← 返回」按鈕，回到剛才看的位置，捲動位置、排行榜分頁與搜尋篩選都會還原。",
+      "從排行榜點進課程、再點老師，可以逐次返回；直接打開課程連結時，返回會回首頁。",
+    ],
+  },
   {
     version: "1.3.0",
     date: "2026-12-30",

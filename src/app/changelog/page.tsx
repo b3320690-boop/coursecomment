@@ -1,8 +1,10 @@
 import { APP_VERSION, CHANGELOG } from "@/lib/version";
+import { BackButton } from "@/components/back";
 
 export default function ChangelogPage() {
   return (
     <div className="form-narrow">
+      <BackButton />
       <h1>更新說明</h1>
       <p className="muted">目前版本：好課推推 v{APP_VERSION}</p>
       {CHANGELOG.map((entry) => (
