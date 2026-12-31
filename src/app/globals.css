@@ -60,6 +60,11 @@ h1 { font-size: 24px; } h2 { font-size: 19px; margin-top: 28px; }
 .rank-course-push { color: #c2255c; font-weight: 800; white-space: nowrap; }
 .rank-more { font-size: 13px; font-weight: 700; color: #c2255c; white-space: nowrap; }
 .rank-more:hover { text-decoration: underline; }
+.rank-more-mobile { display: none; }
+@media (max-width: 767px) {
+  .rank-course-chip-desktop-only, .rank-more-desktop { display: none; }
+  .rank-more-mobile { display: inline; }
+}
 .outline-link { color: #1971c2; font-weight: 700; font-size: 13px; white-space: nowrap; }
 .outline-link:hover { text-decoration: underline; }
 .outline-name { color: #1971c2; font-weight: 700; text-decoration: none; }

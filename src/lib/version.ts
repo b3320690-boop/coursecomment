@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.5.7";
+export const APP_VERSION = "1.5.8";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,14 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.5.8",
+    date: "2026-12-31",
+    title: "手機排行榜精簡",
+    items: [
+      "手機版老師推分榜每列只顯示前 2 門有評價的課程，其餘課程點「更多」到老師頁看全部，排行榜不再被課程標籤拉得太長；電腦版維持顯示 5 門。",
+    ],
+  },
   {
     version: "1.5.7",
     date: "2026-12-31",

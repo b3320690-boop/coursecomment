@@ -10,8 +10,43 @@ import { OutlineLink } from "@/components/ui";
 const TOP_N = 50;
 /** 老師榜每列最多直接顯示幾門課程，其餘連到老師頁看全部。 */
 const TEACHER_COURSES_SHOWN = 5;
+/** 手機版只顯示前幾門有評價課程，避免每列太長。 */
+const TEACHER_COURSES_SHOWN_MOBILE = 2;
 
 type TeacherCourse = { c: Course; a: Aggregate };
+
+function TeacherCourses({ teacher, courses }: { teacher: string; courses: TeacherCourse[] }) {
+  const ratedCourses = courses.filter(({ a }) => a.count > 0);
+  const mobileShown = Math.min(TEACHER_COURSES_SHOWN_MOBILE, ratedCourses.length);
+  return (
+    <span className="rank-teacher-courses">
+      {courses.slice(0, TEACHER_COURSES_SHOWN).map(({ c, a: ca }) => {
+        const ratedIdx = ratedCourses.findIndex((x) => x.c.id === c.id);
+        const mobileVisible = ratedIdx >= 0 && ratedIdx < TEACHER_COURSES_SHOWN_MOBILE;
+        return (
+          <a
+            key={c.id}
+            className={`rank-course-chip${mobileVisible ? "" : " rank-course-chip-desktop-only"}`}
+            href={`/courses/${encodeURIComponent(c.id)}/`}
+          >
+            {c.nameZh}
+            {ca.count > 0 && <b className="rank-course-push">推 {fmt(ca.push)}</b>}
+          </a>
+        );
+      })}
+      {courses.length > TEACHER_COURSES_SHOWN && (
+        <a className="rank-more rank-more-desktop" href={`/teachers/${encodeURIComponent(teacher)}/`}>
+          更多 {courses.length - TEACHER_COURSES_SHOWN} 門 →
+        </a>
+      )}
+      {courses.length > mobileShown && (
+        <a className="rank-more rank-more-mobile" href={`/teachers/${encodeURIComponent(teacher)}/`}>
+          更多 {courses.length - mobileShown} 門 →
+        </a>
+      )}
+    </span>
+  );
+}
 
 export default function Rankings() {
   const data = useAppData();
@@ -101,21 +136,7 @@ export default function Rankings() {
                   <span className="rank-teacher-line">
                     <a className="rank-name" href={`/teachers/${encodeURIComponent(t)}/`}>{t}</a>
                     <span className="rank-meta muted small">{countLabel(a)}</span>
-                    {courses.length > 0 && (
-                      <span className="rank-teacher-courses">
-                        {courses.slice(0, TEACHER_COURSES_SHOWN).map(({ c, a: ca }) => (
-                          <a key={c.id} className="rank-course-chip" href={`/courses/${encodeURIComponent(c.id)}/`}>
-                            {c.nameZh}
-                            {ca.count > 0 && <b className="rank-course-push">推 {fmt(ca.push)}</b>}
-                          </a>
-                        ))}
-                        {courses.length > TEACHER_COURSES_SHOWN && (
-                          <a className="rank-more" href={`/teachers/${encodeURIComponent(t)}/`}>
-                            更多 {courses.length - TEACHER_COURSES_SHOWN} 門 →
-                          </a>
-                        )}
-                      </span>
-                    )}
+                    {courses.length > 0 && <TeacherCourses teacher={t} courses={courses} />}
                   </span>
                 </span>
                 <span className="push-num rank-push">{fmt(a.push)}</span>
