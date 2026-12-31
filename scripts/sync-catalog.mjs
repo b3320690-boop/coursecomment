@@ -5,8 +5,10 @@
  * 併班上課的同課同老師不同系所都合併成一門，不同老師仍分開），
  * 寫入 public/data/catalog.json
  * （CDN 提供、前端快取搜尋，不耗 Firestore 讀取）、snapshot.json，
- * 以及排課用的 public/data/sections.json（目前學期班別粒度：
- * 課號/時間/教室/老師/即時人數，courseId 對應合併後課程供評價分數對應）。
+ * 以及排課用的 public/data/sections-{學期}.json（各學期班別粒度分檔，
+ * 前端選學期時按需載入；課號/時間/教室/老師，courseId 對應合併後課程
+ * 供評價分數對應；即時人數只有目前學期，歷史學期不帶）。
+ * sections.json 保留為目前學期的同一份內容（課程頁加入排課用）。
  * 所有開過的課都能搜尋/對應/評分，不只限目前學期。
  * 即時人數（capacity/enrolled/remaining）與教室只用目前學期資料；
  * 目前學期沒開的課不帶這些欄位，前端不會顯示錯誤的即時資訊。
@@ -17,6 +19,7 @@
 import { writeFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 
 const urlArg = process.argv.indexOf("--url");
@@ -107,7 +110,6 @@ async function main() {
 
   const aliases = {};
   const courses = [];
-  const sectionMap = new Map();
   // 代表班別：最近開課學期最新者；平手取開課學期最多，再取課號較短/字典序，結果穩定
   for (const g of groups.values()) {
     g.rep = [...g.sections.values()].sort((a, b) =>
@@ -178,52 +180,6 @@ async function main() {
     if (course.courseNos?.length === 1) delete course.courseNos;
     courses.push(course);
 
-    // 排課班別（目前學期）：同課不同班別時間不同，必須保留班別粒度。
-    // 跨系併班/全英班等同一堂實體課會在 API 重複列出（同課號/老師/時間/教室），
-    // 合併成一個班別並收集所有開課單位，避免排課清單重複、學分重複計算；
-    // 即時人數是同一堂課的數字，取一筆（選上最多者），不加總。
-    for (const c of g.current) {
-      const schedule = c.schedule ?? {};
-      const scheduleKey = Object.entries(schedule).sort(([a], [b]) => a.localeCompare(b, "zh-Hant"))
-        .map(([d, p]) => `${d}:${p}`).join(",");
-      const key = `${c.courseNo}|${g.teacher}|${normName(c.nameZh)}|${scheduleKey}|${c.room ?? ""}`;
-      let sec = sectionMap.get(key);
-      if (!sec) {
-        sec = {
-          id: createHash("sha256").update(key).digest("base64url").slice(0, 24),
-          courseId: g.id,
-          courseNo: c.courseNo ?? "",
-          nameZh: c.nameZh ?? "",
-          teacher: g.teacher,
-          dept: c.dept ?? "",
-          deptsSet: new Set(),
-          classTypesSet: new Set(),
-          compulsoryValues: new Set(),
-          credit: c.credit != null && c.credit !== "" ? Number(c.credit) : null,
-          room: c.room || null,
-          schedule,
-          capacity: c.capacity ?? null,
-          registered: c.registered ?? null,
-          enrolled: c.enrolled ?? null,
-          remaining: c.remaining ?? null,
-          english: c.english ?? null,
-          grade: c.grade || null,
-          tags: c.tags ?? [],
-        };
-        sectionMap.set(key, sec);
-      }
-      if (c.dept) sec.deptsSet.add(c.dept);
-      if (c.classType) sec.classTypesSet.add(c.classType);
-      sec.compulsoryValues.add(c.compulsory ?? null);
-      if ((Number(c.enrolled) || 0) > (Number(sec.enrolled) || 0)) {
-        sec.capacity = c.capacity ?? sec.capacity;
-        sec.registered = c.registered ?? sec.registered;
-        sec.enrolled = c.enrolled ?? sec.enrolled;
-        sec.remaining = c.remaining ?? sec.remaining;
-      }
-      if (c.english) sec.english = true;
-      for (const t of c.tags ?? []) if (!sec.tags.includes(t)) sec.tags.push(t);
-    }
   }
   courses.sort((a, b) => a.nameZh.localeCompare(b.nameZh, "zh-Hant"));
 
@@ -232,41 +188,107 @@ async function main() {
   const generatedAt = new Date().toISOString();
   const catalogJson = JSON.stringify({ generatedAt, currentSemester, semesters: ordered, source: BASE_URL, courses, aliases });
   await writeFile(`${outDir}/catalog.json`, catalogJson);
-  const sections = [...sectionMap.values()].map((s) => {
-    const depts = [...s.deptsSet];
-    const classTypes = [...s.classTypesSet];
-    const out = {
-      id: s.id, courseId: s.courseId, courseNo: s.courseNo, nameZh: s.nameZh,
-      teacher: s.teacher, dept: depts[0] ?? s.dept,
-      depts: depts.length > 1 ? depts : undefined,
-      classType: classTypes.length ? classTypes.join("、") : undefined,
-      credit: s.credit,
-      compulsory: s.compulsoryValues.has(true) ? true : (s.compulsoryValues.has(false) ? false : null),
-      compulsoryMixed: s.compulsoryValues.has(true) && s.compulsoryValues.has(false) ? true : undefined,
-      room: s.room, schedule: s.schedule,
-      capacity: s.capacity, enrolled: s.enrolled, remaining: s.remaining,
-      english: s.english || undefined, tags: s.tags,
-    };
-    for (const k of Object.keys(out)) {
-      if (out[k] == null || (Array.isArray(out[k]) && !out[k].length)) delete out[k];
+  // 排課班別（各學期分檔）：同課不同班別時間不同，必須保留班別粒度。
+  // 學期清單完全依 API semesters.json 動態產生（不寫死），API 之後加入
+  // 新學期（如 1152）時，每日同步會自動產出該學期班別檔並出現在下拉。
+  // 跨系併班/全英班等同一堂實體課會在 API 重複列出（同課號/老師/時間/教室），
+  // 合併成一個班別並收集所有開課單位，避免排課清單重複、學分重複計算；
+  // 即時人數只有目前學期（同一堂課取選上最多一筆，不加總），
+  // 歷史學期不帶 capacity/enrolled/remaining，前端顯示「—」。
+  // 班別 id 不含學期：同一班別在學期由目前變歷史後 id 不變，已存排課選擇不失效；
+  // 已選依學期分開保存，跨學期同 id 不會混。
+  const teacherOf = (r) => [...new Set((r.teacher ?? "").split(/[,、]/).map((t) => t.trim()).filter(Boolean))].sort().join("、");
+  const sectionCounts = {};
+  let currentSections = [];
+  for (const sem of ordered) {
+    const rows = rowsBySemester.get(sem) ?? [];
+    const isCurrent = sem === currentSemester;
+    const sectionMap = new Map();
+    for (const c of rows) {
+      const teacher = teacherOf(c);
+      const g = groups.get(teacher ? `${normName(c.nameZh)}|${teacher}` : `${c.dept ?? ""}|${normName(c.nameZh)}|`);
+      if (!g) continue;
+      const schedule = c.schedule ?? {};
+      const scheduleKey = Object.entries(schedule).sort(([a], [b]) => a.localeCompare(b, "zh-Hant"))
+        .map(([d, p]) => `${d}:${p}`).join(",");
+      const key = `${c.courseNo}|${teacher}|${normName(c.nameZh)}|${scheduleKey}|${c.room ?? ""}`;
+      let sec = sectionMap.get(key);
+      if (!sec) {
+        sec = {
+          id: createHash("sha256").update(key).digest("base64url").slice(0, 24),
+          courseId: g.id,
+          courseNo: c.courseNo ?? "",
+          nameZh: c.nameZh ?? "",
+          teacher,
+          dept: c.dept ?? "",
+          deptsSet: new Set(),
+          classTypesSet: new Set(),
+          compulsoryValues: new Set(),
+          credit: c.credit != null && c.credit !== "" ? Number(c.credit) : null,
+          room: c.room || null,
+          schedule,
+          capacity: isCurrent ? (c.capacity ?? null) : null,
+          enrolled: isCurrent ? (c.enrolled ?? null) : null,
+          remaining: isCurrent ? (c.remaining ?? null) : null,
+          english: c.english ?? null,
+          tags: c.tags ?? [],
+        };
+        sectionMap.set(key, sec);
+      }
+      if (c.dept) sec.deptsSet.add(c.dept);
+      if (c.classType) sec.classTypesSet.add(c.classType);
+      sec.compulsoryValues.add(c.compulsory ?? null);
+      if (isCurrent && (Number(c.enrolled) || 0) > (Number(sec.enrolled) || 0)) {
+        sec.capacity = c.capacity ?? sec.capacity;
+        sec.enrolled = c.enrolled ?? sec.enrolled;
+        sec.remaining = c.remaining ?? sec.remaining;
+      }
+      if (c.english) sec.english = true;
+      for (const t of c.tags ?? []) if (!sec.tags.includes(t)) sec.tags.push(t);
     }
-    return out;
-  }).sort((a, b) => a.nameZh.localeCompare(b.nameZh, "zh-Hant") || a.courseNo.localeCompare(b.courseNo));
-  const sectionsJson = JSON.stringify({ generatedAt, currentSemester, source: BASE_URL, sections });
-  await writeFile(`${outDir}/sections.json`, sectionsJson);
+    const sections = [...sectionMap.values()].map((s) => {
+      const depts = [...s.deptsSet];
+      const classTypes = [...s.classTypesSet];
+      const out = {
+        id: s.id, courseId: s.courseId, courseNo: s.courseNo, nameZh: s.nameZh,
+        teacher: s.teacher, dept: depts[0] ?? s.dept,
+        depts: depts.length > 1 ? depts : undefined,
+        classType: classTypes.length ? classTypes.join("、") : undefined,
+        credit: s.credit,
+        compulsory: s.compulsoryValues.has(true) ? true : (s.compulsoryValues.has(false) ? false : null),
+        compulsoryMixed: s.compulsoryValues.has(true) && s.compulsoryValues.has(false) ? true : undefined,
+        room: s.room, schedule: s.schedule,
+        capacity: s.capacity, enrolled: s.enrolled, remaining: s.remaining,
+        english: s.english || undefined, tags: s.tags,
+      };
+      for (const k of Object.keys(out)) {
+        if (out[k] == null || (Array.isArray(out[k]) && !out[k].length)) delete out[k];
+      }
+      return out;
+    }).sort((a, b) => a.nameZh.localeCompare(b.nameZh, "zh-Hant") || a.courseNo.localeCompare(b.courseNo));
+    const json = JSON.stringify({ generatedAt, currentSemester, semester: sem, semesters: ordered, source: BASE_URL, sections });
+    await writeFile(`${outDir}/sections-${sem}.json`, json);
+    if (isCurrent) {
+      currentSections = sections;
+      await writeFile(`${outDir}/sections.json`, json);
+    }
+    sectionCounts[sem] = sections.length;
+    console.log(`排課班別 ${sem}：${sections.length} 個（原始 ${rows.length} 筆去重）-> sections-${sem}.json（${(json.length / 1024).toFixed(0)} KB，gzip ${(gzipSync(json).length / 1024).toFixed(0)} KB）`);
+  }
   await writeFile(
     `${outDir}/snapshot.json`,
     JSON.stringify({
       generatedAt, currentSemester, semesters: ordered,
       courseCount: courses.length,
-      sectionCount: sections.length,
+      sectionCount: currentSections.length,
+      sectionCounts,
       teacherCount: new Set(courses.map((c) => c.teacher)).size, source: BASE_URL,
       hotCourses: [], courseRanking: [], teacherRanking: [], latestReviews: [],
     }, null, 2)
   );
   console.log(`aliases: ${Object.keys(aliases).length} 個舊 id 對應到合併後課程`);
   console.log(`Done: ${courses.length} courses（學期 ${ordered.join(", ")}）-> public/data/catalog.json（${(catalogJson.length / 1024 / 1024).toFixed(2)} MB）`);
-  console.log(`排課班別：${sections.length} 個（目前學期 ${currentSemester}，原始 ${currentRows.length} 筆去重）-> public/data/sections.json（${(sectionsJson.length / 1024).toFixed(0)} KB）`);
+  console.log(`排課班別學期：${ordered.join(", ")}（依 API semesters.json 動態產生，新學期加入 API 後自動出現）`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

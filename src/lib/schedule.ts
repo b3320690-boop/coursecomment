@@ -49,32 +49,75 @@ export function conflictsWith(section: CourseSection, selected: CourseSection[])
     && sectionSlots(o).some((x) => mine.has(`${x.day}${x.period}`)));
 }
 
-const LS_KEY = "hkt-schedule-selected-v1";
-const EVENT = "hkt-schedule-changed";
-
-export function readSelectedIds(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(LS_KEY) ?? "[]") as unknown;
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch { return []; }
+/** 學期代碼顯示：1151 -> 115 上、1152 -> 115 下、1153 -> 115 暑。 */
+export function semesterLabel(sem: string | null | undefined): string {
+  if (!sem) return "";
+  const term = sem.endsWith("1") ? "上" : sem.endsWith("2") ? "下" : sem.endsWith("3") ? "暑" : "";
+  return term ? `${sem.slice(0, -1)} ${term}` : sem;
 }
 
-export function writeSelectedIds(ids: string[]): void {
-  try { localStorage.setItem(LS_KEY, JSON.stringify([...new Set(ids)])); } catch { /* ignore */ }
+const LS_KEY_V1 = "hkt-schedule-selected-v1";
+const LS_KEY = "hkt-schedule-selected-v2"; // { [semester]: sectionIds[] }，各學期分開保存
+const EVENT = "hkt-schedule-changed";
+
+function readMap(): Record<string, string[]> {
+  try {
+    const v = JSON.parse(localStorage.getItem(LS_KEY) ?? "{}") as unknown;
+    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+    const out: Record<string, string[]> = {};
+    for (const [k, ids] of Object.entries(v as Record<string, unknown>)) {
+      if (Array.isArray(ids)) out[k] = ids.filter((x): x is string => typeof x === "string");
+    }
+    return out;
+  } catch { return {}; }
+}
+
+/** 某學期已選班別 id。舊版 v1（只有目前學期）首次讀目前學期時自動遷移。 */
+export function readSelectedIds(semester: string | null, isCurrent = false): string[] {
+  if (!semester) return [];
+  const map = readMap();
+  if (map[semester]) return map[semester];
+  if (isCurrent) {
+    try {
+      const v = JSON.parse(localStorage.getItem(LS_KEY_V1) ?? "[]") as unknown;
+      const ids = Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+      if (ids.length) {
+        map[semester] = ids;
+        localStorage.setItem(LS_KEY, JSON.stringify(map));
+        return ids;
+      }
+    } catch { /* ignore */ }
+  }
+  return [];
+}
+
+export function writeSelectedIds(semester: string | null, ids: string[]): void {
+  if (!semester) return;
+  try {
+    const map = readMap();
+    map[semester] = [...new Set(ids)];
+    localStorage.setItem(LS_KEY, JSON.stringify(map));
+  } catch { /* ignore */ }
   window.dispatchEvent(new CustomEvent(EVENT));
 }
 
-/** 已選班別（存裝置 localStorage，刷新保留；課程頁與排課頁同步）。 */
-export function useSelectedSectionIds(): [string[], (ids: string[]) => void] {
+/** 已選班別（依學期分開存裝置 localStorage，刷新保留；課程頁與排課頁同步）。 */
+export function useSelectedSectionIds(
+  semester: string | null,
+  isCurrent = false,
+): [string[], (ids: string[]) => void] {
   const [ids, setIds] = useState<string[]>([]);
   useEffect(() => {
-    const sync = () => setIds(readSelectedIds());
+    const sync = () => setIds(readSelectedIds(semester, isCurrent));
     sync();
     window.addEventListener(EVENT, sync);
     window.addEventListener("storage", sync);
     return () => { window.removeEventListener(EVENT, sync); window.removeEventListener("storage", sync); };
-  }, []);
-  const update = useCallback((next: string[]) => { setIds([...new Set(next)]); writeSelectedIds(next); }, []);
+  }, [semester, isCurrent]);
+  const update = useCallback((next: string[]) => {
+    setIds([...new Set(next)]);
+    writeSelectedIds(semester, next);
+  }, [semester]);
   return [ids, update];
 }
 
@@ -108,20 +151,24 @@ export function addSectionWithConfirm(
 
 export interface SectionsData {
   sections: CourseSection[];
+  /** 這份班別資料的學期。 */
+  semester: string | null;
   currentSemester: string | null;
+  /** 可選學期清單（同步時依 API semesters.json 動態產生，不寫死）。 */
+  semesters: string[];
   generatedAt: string | null;
   source: "api" | "sample";
 }
 
-let sectionsCache: SectionsData | null = null;
-let sectionsInflight: Promise<SectionsData> | null = null;
+const sectionsCache = new Map<string, SectionsData>();
+const sectionsInflight = new Map<string, Promise<SectionsData>>();
 
 function sampleSections(): SectionsData {
   const schedules: Record<string, string>[] = [
     { 三: "34" }, { 一: "234", 三: "34" }, { 二: "567" }, { 五: "34" }, { 四: "678" }, { 一: "89" },
   ];
   return {
-    currentSemester: "1151", generatedAt: null, source: "sample",
+    semester: "1151", currentSemester: "1151", semesters: ["1151"], generatedAt: null, source: "sample",
     sections: SAMPLE_COURSES.filter((c) => c.semester === "1151").map((c, i) => ({
       id: `sample-sec-${c.id}`, courseId: c.id, courseNo: c.courseNo, nameZh: c.nameZh,
       teacher: c.teacher, dept: c.dept, credit: c.credit, compulsory: c.compulsory,
@@ -131,41 +178,64 @@ function sampleSections(): SectionsData {
   };
 }
 
-/** 目前學期班別清單（靜態 sections.json，排課頁與課程頁共用快取）。 */
-export async function loadSections(): Promise<SectionsData> {
-  if (sectionsCache) return sectionsCache;
-  if (sectionsInflight) return sectionsInflight;
-  sectionsInflight = (async (): Promise<SectionsData> => {
+/**
+ * 班別清單（靜態 sections-{學期}.json 分檔，選學期時按需載入、各自快取）。
+ * 不帶學期 = 目前學期（sections.json，課程頁加入排課用）。
+ * 學期清單來自同步產出的 semesters 欄位（API 動態產生，1152 加入 API 後自動出現）。
+ */
+export async function loadSections(semester?: string | null): Promise<SectionsData> {
+  const key = semester ?? "__current__";
+  const cached = sectionsCache.get(key);
+  if (cached) return cached;
+  const inflight = sectionsInflight.get(key);
+  if (inflight) return inflight;
+  const task = (async (): Promise<SectionsData> => {
     try {
-      const res = await fetch("/data/sections.json", { cache: "no-cache" });
+      const url = semester ? `/data/sections-${encodeURIComponent(semester)}.json` : "/data/sections.json";
+      const res = await fetch(url, { cache: "no-cache" });
       if (res.ok) {
-        const data = (await res.json()) as { sections?: CourseSection[]; currentSemester?: string; generatedAt?: string };
+        const data = (await res.json()) as {
+          sections?: CourseSection[]; semester?: string; currentSemester?: string;
+          semesters?: string[]; generatedAt?: string;
+        };
         if (data.sections?.length) {
-          sectionsCache = {
+          const out: SectionsData = {
             sections: data.sections,
+            semester: data.semester ?? data.currentSemester ?? semester ?? null,
             currentSemester: data.currentSemester ?? null,
+            semesters: data.semesters?.length ? data.semesters : [data.semester ?? data.currentSemester ?? ""].filter(Boolean),
             generatedAt: data.generatedAt ?? null,
             source: "api",
           };
-          return sectionsCache;
+          sectionsCache.set(key, out);
+          if (out.semester) sectionsCache.set(out.semester, out);
+          return out;
         }
       }
     } catch { /* 落到範例班別 */ }
-    sectionsCache = sampleSections();
-    return sectionsCache;
+    const sample = sampleSections();
+    sectionsCache.set(key, sample);
+    return sample;
   })();
-  try { return await sectionsInflight; } finally { sectionsInflight = null; }
+  sectionsInflight.set(key, task);
+  try { return await task; } finally { sectionsInflight.delete(key); }
 }
 
-export function useSections(): { data: SectionsData | null; loading: boolean } {
-  const [data, setData] = useState<SectionsData | null>(sectionsCache);
-  const [loading, setLoading] = useState(!sectionsCache);
+export function useSections(semester?: string | null): { data: SectionsData | null; loading: boolean } {
+  const key = semester ?? "__current__";
+  const [data, setData] = useState<SectionsData | null>(() => sectionsCache.get(key) ?? null);
+  const [loading, setLoading] = useState(() => !sectionsCache.has(key));
   useEffect(() => {
     let cancelled = false;
-    loadSections().then((d) => { if (!cancelled) { setData(d); setLoading(false); } })
+    const cached = sectionsCache.get(key);
+    if (cached) { setData(cached); setLoading(false); return; }
+    setData(null);
+    setLoading(true);
+    loadSections(semester).then((d) => { if (!cancelled) { setData(d); setLoading(false); } })
       .catch(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
   return { data, loading };
 }
 

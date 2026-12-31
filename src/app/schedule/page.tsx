@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useAppData } from "@/lib/store";
 import { aggregateByCourse, EMPTY_AGGREGATE, fmt } from "@/lib/aggregate";
@@ -8,7 +8,7 @@ import { BackButton } from "@/components/back";
 import type { CourseSection } from "@/lib/types";
 import {
   DAYS, PERIODS, PERIOD_INDEX, addSectionWithConfirm, conflictsWith, scheduleLabel,
-  sectionColor, sectionSlots, useSections, useSelectedSectionIds,
+  sectionColor, sectionSlots, semesterLabel, useSections, useSelectedSectionIds,
 } from "@/lib/schedule";
 
 const PAGE = 50;
@@ -51,10 +51,32 @@ function buildBlocks(selected: CourseSection[], days: readonly string[]): Block[
   return out;
 }
 
+const SEM_LS_KEY = "hkt-schedule-semester";
+
 export default function SchedulePage() {
   const data = useAppData();
-  const { data: secData, loading: secLoading } = useSections();
-  const [selectedIds, setSelectedIds] = useSelectedSectionIds();
+  // 先載目前學期拿到學期清單（API 動態產生），再依選擇載該學期班別分檔。
+  const { data: currentData } = useSections();
+  const [semester, setSemester] = useState<string | null>(null);
+  useEffect(() => {
+    if (semester || !currentData?.currentSemester) return;
+    let stored: string | null = null;
+    try { stored = localStorage.getItem(SEM_LS_KEY); } catch { /* ignore */ }
+    setSemester(stored && currentData.semesters.includes(stored) ? stored : currentData.currentSemester);
+  }, [semester, currentData]);
+  const { data: secData, loading: secLoading } = useSections(semester);
+  const isCurrent = !!semester && semester === (secData?.currentSemester ?? currentData?.currentSemester);
+  const [selectedIds, setSelectedIds] = useSelectedSectionIds(semester, isCurrent);
+  const semesters = useMemo(
+    () => [...(secData?.semesters ?? currentData?.semesters ?? [])].sort().reverse(),
+    [secData, currentData],
+  );
+  const changeSemester = (sem: string) => {
+    setSemester(sem);
+    setFocusedId(null);
+    setShown(PAGE);
+    try { localStorage.setItem(SEM_LS_KEY, sem); } catch { /* ignore */ }
+  };
   const [weekend, setWeekend] = useState(false);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -119,7 +141,7 @@ export default function SchedulePage() {
       if (period && !Object.values(s.schedule ?? {}).some((v) => v.includes(period))) return false;
       if (day && period && !(s.schedule?.[day] ?? "").includes(period)) return false;
       if (min != null && (aggOf(s).push == null || aggOf(s).push! < min)) return false;
-      if (seatsOnly && (s.remaining ?? 0) <= 0) return false;
+      if (isCurrent && seatsOnly && (s.remaining ?? 0) <= 0) return false;
       if (noConflictOnly && !selectedSet.has(s.id) && conflictsWith(s, selected).length) return false;
       return true;
     });
@@ -130,7 +152,7 @@ export default function SchedulePage() {
     else list.sort(byName);
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sections, q, dept, compulsory, credit, day, period, minPush, sort, noConflictOnly, seatsOnly, selected, selectedSet, byCourse]);
+  }, [sections, q, dept, compulsory, credit, day, period, minPush, sort, noConflictOnly, seatsOnly, isCurrent, selected, selectedSet, byCourse]);
 
   const resetShown = () => setShown(PAGE);
   const toggle = (s: CourseSection) => {
@@ -158,7 +180,7 @@ export default function SchedulePage() {
     const ctx = canvas.getContext("2d")!;
     ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = "#212529"; ctx.font = "bold 34px sans-serif";
-    ctx.fillText(`好課推推排課表${secData?.currentSemester ? `（${secData.currentSemester}）` : ""}`, 30, 52);
+    ctx.fillText(`好課推推排課表${semester ? `（${semesterLabel(semester)}）` : ""}`, 30, 52);
     ctx.font = "22px sans-serif"; ctx.fillStyle = "#868e96";
     ctx.fillText(`已選 ${stats.count} 門・${stats.credits} 學分・每週 ${stats.hours} 節${stats.avgPush != null ? `・平均推分 ${stats.avgPush.toFixed(1)}` : ""}`, 30, 88);
     ctx.textAlign = "center";
@@ -192,20 +214,32 @@ export default function SchedulePage() {
     }
     const a = document.createElement("a");
     a.href = canvas.toDataURL("image/png");
-    a.download = "好課推推排課表.png";
+    a.download = `好課推推排課表${semester ? `-${semester}` : ""}.png`;
     a.click();
     showToast("課表圖片已匯出");
   };
 
   return (
-    <div>
-      <BackButton />
-      <h1>排課{secData?.currentSemester ? `（${secData.currentSemester}）` : ""}</h1>
-      <p className="muted small">
-        目前學期班別清單，勾選加入左邊課表；推分與甜涼料是該課程（同課不同班別合併）的合併平均。
-        已選存在這台裝置，刷新保留。實際選課以學校系統為準。
-        {secData?.source === "sample" && !secLoading && <span className="demo-tag">範例班別（尚未同步真實目錄）</span>}
-      </p>
+    <div className="schedule-page">
+      <div className="schedule-head">
+        <BackButton />
+        <h1>排課</h1>
+        <select className="schedule-semester" value={semester ?? ""} aria-label="排課學期"
+          onChange={(e) => changeSemester(e.target.value)}>
+          {!semester && <option value="">載入學期中…</option>}
+          {semesters.map((sem) => (
+            <option key={sem} value={sem}>
+              {semesterLabel(sem)}{sem === (secData?.currentSemester ?? currentData?.currentSemester) ? "（目前學期）" : ""}
+            </option>
+          ))}
+        </select>
+        <p className="muted small schedule-note">
+          勾選加入左邊課表；推分與甜涼料是該課程（同課不同班別合併）的合併平均。
+          已選依學期分開存在這台裝置，刷新保留。實際選課以學校系統為準。
+          {!isCurrent && semester && "歷史學期沒有即時選課人數，顯示「—」。"}
+          {secData?.source === "sample" && !secLoading && <span className="demo-tag">範例班別（尚未同步真實目錄）</span>}
+        </p>
+      </div>
 
       <div className="card schedule-stats">
         <span>已選 <b>{stats.count}</b> 門</span>
@@ -293,7 +327,7 @@ export default function SchedulePage() {
         </section>
 
         <section className="schedule-right">
-          <h2 style={{ marginTop: 0 }}>目前學期課程（{sections.length} 個班別）</h2>
+          <h2 style={{ marginTop: 0 }}>{semesterLabel(semester)}課程（{sections.length} 個班別）</h2>
           <input placeholder="搜尋課名、老師、課號、系所…" value={q}
             onChange={(e) => { setQ(e.target.value); resetShown(); }} />
           <div className="schedule-filters">
@@ -332,10 +366,12 @@ export default function SchedulePage() {
               <input type="checkbox" style={{ width: "auto" }} checked={noConflictOnly}
                 onChange={(e) => { setNoConflictOnly(e.target.checked); resetShown(); }} /> 只看不衝堂
             </label>
-            <label className="row gap" style={{ margin: 0, fontWeight: 600 }}>
-              <input type="checkbox" style={{ width: "auto" }} checked={seatsOnly}
-                onChange={(e) => { setSeatsOnly(e.target.checked); resetShown(); }} /> 只看有餘額
-            </label>
+            {isCurrent && (
+              <label className="row gap" style={{ margin: 0, fontWeight: 600 }}>
+                <input type="checkbox" style={{ width: "auto" }} checked={seatsOnly}
+                  onChange={(e) => { setSeatsOnly(e.target.checked); resetShown(); }} /> 只看有餘額
+              </label>
+            )}
             <span className="muted small">符合 {filtered.length} 個班別</span>
           </div>
 

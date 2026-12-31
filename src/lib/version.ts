@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.4.0";
+export const APP_VERSION = "1.4.1";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.4.1",
+    date: "2026-12-31",
+    title: "排課可選學期、版面放大",
+    items: [
+      "排課頁新增學期下拉，可選歷年學期排課（清單依課程資料自動更新，新學期開課資料出來就會出現）；已選課表依學期分開保存，切換不混在一起。",
+      "排課頁改全寬版面，電腦上用滿視窗寬度與高度，課表與課程清單各自捲動，看得更清楚。",
+    ],
+  },
   {
     version: "1.4.0",
     date: "2026-12-31",

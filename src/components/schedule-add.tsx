@@ -9,7 +9,7 @@ import {
  * 衝堂警告可強制加入；已選班別可移除。沒開課不顯示。 */
 export function ScheduleAddCard({ courseId }: { courseId: string }) {
   const { data, loading } = useSections();
-  const [selectedIds, setSelectedIds] = useSelectedSectionIds();
+  const [selectedIds, setSelectedIds] = useSelectedSectionIds(data?.currentSemester ?? null, true);
   const sections = (data?.sections ?? []).filter((s) => s.courseId === courseId);
   if (loading || sections.length === 0) return null;
   const byId = new Map((data?.sections ?? []).map((s) => [s.id, s]));
