@@ -748,12 +748,12 @@ export default function SchedulePage() {
                       </div>
                     )}
                   </td>
-                  <td data-label="老師">{s.teacher}</td>
-                  <td data-label="時間"><b>{scheduleLabel(s)}</b></td>
-                  <td data-label="教室">{shortRoom(s.room) || "—"}</td>
-                  <td data-label="系所">{(s.depts ?? [s.dept]).join("、")}</td>
-                  <td data-label="必選修">{s.compulsoryMixed ? "部分必修" : s.compulsory ? "必修" : "選修"}</td>
-                  <td data-label="學分">{s.credit ?? "—"}</td>
+                  <td className="col-teacher" data-label="老師">{s.teacher}</td>
+                  <td className="col-time" data-label="時間"><b>{scheduleLabel(s)}</b></td>
+                  <td className="col-room" data-label="教室">{shortRoom(s.room) || "—"}</td>
+                  <td className="col-dept" data-label="系所">{(s.depts ?? [s.dept]).join("、")}</td>
+                  <td className="col-type" data-label="必選修">{s.compulsoryMixed ? "部分必修" : s.compulsory ? "必修" : "選修"}</td>
+                  <td className="col-credit" data-label="學分">{s.credit ?? "—"}</td>
                   <td className="col-push" data-label="推分">
                     <button type="button" className="push-score push-click" onClick={() => setDrawerId(s.id)}
                       aria-label={`看 ${s.nameZh} 評論`} title="點看課程評論">
@@ -761,8 +761,8 @@ export default function SchedulePage() {
                       <span className="push-click-label">看評論 💬</span>
                     </button>
                   </td>
-                  <td data-label="選上率">{chanceBadge(s) ?? "—"}</td>
-                  <td data-label="餘額">{s.remaining ?? "—"}<div className="muted small">選上 {s.enrolled ?? "—"}/{s.capacity ?? "—"}</div></td>
+                  <td className="col-chance" data-label="選上率">{chanceBadge(s) ?? "—"}</td>
+                  <td className="col-seats" data-label="餘額">{s.remaining ?? "—"}<div className="muted small">選上 {s.enrolled ?? "—"}/{s.capacity ?? "—"}</div></td>
                 </tr>
               );
             })}

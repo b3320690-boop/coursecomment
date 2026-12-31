@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.5.6";
+export const APP_VERSION = "1.5.7";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.5.7",
+    date: "2026-12-31",
+    title: "排課小視窗版面修正",
+    items: [
+      "排課頁在較小視窗改為上下排版（課表在上、課程清單在下），右邊篩選與清單不再蓋住課表；視窗夠寬時維持左右分欄。",
+      "排課清單表格欄位給足最小寬度，老師、系所等欄位不再被擠成直排，寬度不夠時表格可橫向捲動。",
+    ],
+  },
   {
     version: "1.5.6",
     date: "2026-12-31",

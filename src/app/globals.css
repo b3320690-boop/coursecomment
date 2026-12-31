@@ -126,8 +126,9 @@ summary { font-weight: 700; cursor: pointer; }
 
 /* ===== 排課系統 ===== */
 .schedule-stats { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
-.schedule-layout { display: grid; gap: 20px; align-items: start; }
-.schedule-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.schedule-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+.schedule-left, .schedule-right { min-width: 0; }
+.schedule-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 8px; }
 .schedule-row { display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid #e9ecef; border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; }
 .schedule-row.selected { border-color: #c2255c; background: #fff0f6; }
 .schedule-row.conflict { border-color: #ffa8a8; background: #fff5f5; }
@@ -141,8 +142,9 @@ summary { font-weight: 700; cursor: pointer; }
 .tt-block.focused { outline: 3px solid #212529; }
 .tt-block-name { font-weight: 800; font-size: 13px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .tt-block-meta { font-size: 11px; line-height: 1.35; color: #495057; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@media (min-width: 1024px) {
-  .schedule-layout { grid-template-columns: minmax(520px, 5fr) minmax(680px, 7fr); }
+/* 視窗夠寬才左右分欄；小於 1200px 上下排版，課表不被清單覆蓋 */
+@media (min-width: 1200px) {
+  .schedule-layout { grid-template-columns: minmax(440px, 5fr) minmax(0, 7fr); }
   .schedule-left { position: sticky; top: 84px; }
   .timetable { min-width: 0; }
 }
@@ -158,18 +160,29 @@ summary { font-weight: 700; cursor: pointer; }
 
 /* ===== 排課清單表格（桌機分欄、手機卡片分行標籤） ===== */
 .schedule-table-wrap { overflow-x: auto; border: 1px solid #e9ecef; border-radius: 12px; background: #fff; }
-.schedule-table { border-collapse: collapse; width: 100%; min-width: 720px; font-size: 13px; }
+.schedule-table { border-collapse: collapse; width: 100%; min-width: 800px; font-size: 13px; }
 .schedule-table th { text-align: left; background: #f8f9fa; color: #495057; font-size: 12px; padding: 8px; border-bottom: 1px solid #e9ecef; white-space: nowrap; position: sticky; top: 0; }
 .schedule-table td { padding: 8px; border-bottom: 1px solid #f1f3f5; vertical-align: top; }
 .schedule-table tr.selected td { background: #fff0f6; }
 .schedule-table tr.conflict td { background: #fff5f5; }
-.schedule-table .col-name { min-width: 150px; }
+.schedule-table .col-check { width: 34px; }
+.schedule-table .col-name { min-width: 170px; }
+.schedule-table .col-teacher { min-width: 68px; }
+.schedule-table .col-time { min-width: 58px; }
+.schedule-table .col-room { min-width: 80px; }
+.schedule-table .col-dept { min-width: 82px; }
+.schedule-table .col-type { min-width: 58px; white-space: nowrap; }
+.schedule-table .col-credit { min-width: 38px; }
+.schedule-table .col-push { min-width: 76px; }
+.schedule-table .col-chance { min-width: 88px; }
+.schedule-table .col-seats { min-width: 72px; }
 .schedule-table .col-push { text-align: center; }
 .schedule-table .push-click { padding: 4px 8px; }
 .schedule-table .push-num { font-size: 22px; }
 .schedule-table .chance-badge { margin-left: 0; white-space: nowrap; }
 @media (max-width: 767px) {
   .schedule-table { min-width: 0; }
+  .schedule-table td[class*="col-"] { min-width: 0; width: auto; }
   .schedule-table thead { display: none; }
   .schedule-table, .schedule-table tbody, .schedule-table tr, .schedule-table td { display: block; width: 100%; }
   .schedule-table tr { border-bottom: 8px solid #fafafa; padding: 6px 4px; }
