@@ -13,7 +13,7 @@ import {
   loadExternalScores, saveExternalScores, setExternalScoreStatus, deleteExternalScore,
   updateExternalScore,
 } from "@/lib/externalScores";
-import { loadPrivateNotes, savePrivateNotes, updatePrivateNote } from "@/lib/privateNotes";
+import { loadPrivateNotes, savePrivateNotes, updatePrivateNote, deletePrivateNote, addPrivateNote } from "@/lib/privateNotes";
 import { findMatchingNotes, syncPatch, resolveEditedStatus } from "@/lib/importSync";
 import type { PrivateNote } from "@/lib/types";
 
@@ -49,6 +49,68 @@ interface BatchDraft extends Draft {
   semesterFallback: string;
   include: boolean;
   duplicate: boolean;
+}
+
+/** 來源連結正規化（判重複連結用）：去空白、去尾斜線、轉小寫。 */
+export const normalizeSourceUrl = (u: string | undefined | null) =>
+  (u ?? "").trim().replace(/\/+$/, "").toLowerCase();
+
+const EDIT_DRAFT_KEY = "hktt:draft:edit-imported:v1";
+
+/** 一鍵編輯模式的一筆紀錄：externalScores 與 privateNotes 配對合併成候選卡。 */
+interface EditRecord extends Draft {
+  key: string;
+  scoreId: string | null;
+  noteId: string | null;
+  sourceUrl: string;
+  sourceLabel: string;
+  status: ExternalScoreStatus;
+  createdAt: number;
+  deleted?: boolean;
+  orig: string; // 初始快照 JSON，判斷有沒有改過（只寫有改的）
+}
+
+function editSnapshot(r: Omit<EditRecord, "orig">): string {
+  const { key, scoreId, noteId, createdAt, confidence, warnings, headerHint, ...rest } = r;
+  void key; void scoreId; void noteId; void createdAt; void confidence; void warnings; void headerHint;
+  return JSON.stringify(rest);
+}
+
+function buildEditRecords(scores: ExternalScore[], notes: PrivateNote[]): EditRecord[] {
+  const usedNotes = new Set<string>();
+  const records: EditRecord[] = [];
+  const mk = (score: ExternalScore | null, note: PrivateNote | null): EditRecord => {
+    const base = score ?? note!;
+    const r: Omit<EditRecord, "orig"> = {
+      key: score ? `s:${score.id}` : `n:${note!.id}`,
+      scoreId: score?.id ?? null,
+      noteId: note?.id ?? null,
+      courseId: base.courseId,
+      courseName: base.courseName,
+      teacher: base.teacher,
+      sweet: base.sweet, cool: base.cool, content: base.content ?? null, push: base.push,
+      pushAuto: base.pushAuto === true ? true : undefined,
+      grade: base.grade,
+      semester: base.semester,
+      text: note?.text ?? "",
+      adminOnly: note?.adminOnly === true ? true : undefined,
+      confidence: 1, warnings: [], headerHint: "",
+      sourceUrl: base.sourceUrl ?? "",
+      sourceLabel: base.sourceLabel || "外部來源",
+      status: score?.status ?? "pending",
+      createdAt: base.createdAt,
+    };
+    return { ...r, orig: editSnapshot(r) };
+  };
+  for (const score of scores) {
+    const note = findMatchingNotes(score, notes).find((n) => !usedNotes.has(n.id)) ?? null;
+    if (note) usedNotes.add(note.id);
+    records.push(mk(score, note));
+  }
+  for (const note of notes) {
+    if (!usedNotes.has(note.id)) records.push(mk(null, note));
+  }
+  return records.sort((a, b) => b.createdAt - a.createdAt);
 }
 
 function normalizeDraft(x: Partial<Draft> | null | undefined): Draft {
@@ -116,7 +178,7 @@ function useDebounced<T>(value: T, ms = 180): T {
  *   每打一字整頁重算約 2.3 秒，是填寫對應課程卡頓主因。）
  */
 const DraftCard = memo(function DraftCard({
-  draft: d, index, duplicate, courseIndex, onUpdate, onRemove,
+  draft: d, index, duplicate, courseIndex, onUpdate, onRemove, removeLabel = "移除此候選",
 }: {
   draft: Draft;
   index: number;
@@ -124,6 +186,7 @@ const DraftCard = memo(function DraftCard({
   courseIndex: CourseIndex;
   onUpdate: (i: number, patch: Partial<Draft>) => void;
   onRemove: (i: number) => void;
+  removeLabel?: string;
 }) {
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounced(search);
@@ -252,7 +315,7 @@ const DraftCard = memo(function DraftCard({
       ))}
       <p>
         <button className="btn secondary" onClick={() => onRemove(index)}>
-          移除此候選
+          {removeLabel}
         </button>
       </p>
     </div>
@@ -602,7 +665,16 @@ export default function ManualImport({
   const [saveMessage, setSaveMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [parsing, setParsing] = useState(false);
-  const [mode, setMode] = useState<"single" | "batch">("single");
+  const [mode, setMode] = useState<"single" | "batch" | "edit">("single");
+  const [unmatchedConfirm, setUnmatchedConfirm] = useState<{ kind: "single" | "batch"; names: string[] } | null>(null);
+  const [editRecords, setEditRecords] = useState<EditRecord[]>([]);
+  const [editFilter, setEditFilter] = useState<"all" | "pending" | "noscore" | "group">("all");
+  const [editSearch, setEditSearch] = useState("");
+  const [editPage, setEditPage] = useState(0);
+  const [expandedEdit, setExpandedEdit] = useState<string[]>([]);
+  const [editMessage, setEditMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [existingLoaded, setExistingLoaded] = useState(false);
+  const editInit = useRef(false);
   const [batchText, setBatchText] = useState("");
   const [batchSourceUrl, setBatchSourceUrl] = useState("");
   const [queue, setQueue] = useState<BatchArticle[]>([]);
@@ -628,7 +700,7 @@ export default function ManualImport({
       // 草稿候選欄位正規化：缺欄位補預設，避免舊/損壞草稿讓儲存流程 throw 沒反應
       setDrafts(Array.isArray(d.drafts) ? d.drafts.map(normalizeDraft) : []);
       lastParsedText.current = typeof d.text === "string" ? d.text : "";
-      setMode(d.mode === "batch" ? "batch" : "single");
+      setMode(d.mode === "batch" ? "batch" : "single"); // 編輯模式不從草稿還原，避免舊紀錄快照
       setBatchText(typeof d.batchText === "string" ? d.batchText : "");
       setBatchSourceUrl(typeof d.batchSourceUrl === "string" ? d.batchSourceUrl : "");
       setQueue(Array.isArray(d.queue) ? d.queue.filter((a) => a && typeof a.text === "string")
@@ -661,7 +733,7 @@ export default function ManualImport({
       } else {
         const savedAt = saveDraft<ManualImportDraft>(MANUAL_IMPORT_DRAFT_KEY, {
           text, sourceUrl, sourceLabel, semester, drafts,
-          mode, batchText, batchSourceUrl, queue, batchDrafts,
+          mode: mode === "edit" ? "single" : mode, batchText, batchSourceUrl, queue, batchDrafts,
         });
         if (savedAt) setDraftSavedAt(savedAt);
       }
@@ -684,6 +756,7 @@ export default function ManualImport({
   const reload = useCallback(async () => {
     try { setExisting(await loadExternalScores()); } catch { /* 後台清單讀取失敗時保持空 */ }
     try { setExistingNotes(await loadPrivateNotes()); } catch { /* 私人筆記讀取失敗時保持空 */ }
+    setExistingLoaded(true);
   }, []);
   useEffect(() => { void reload(); }, [reload]);
 
@@ -692,6 +765,34 @@ export default function ManualImport({
     ...existingNotes.map((n) => externalScoreKey({
       ...n, fingerprint: n.fingerprint ?? contentFingerprint(n) })),
   ]), [existing, existingNotes]);
+
+  /** 已匯入來源連結索引：正規化連結 → 筆數（同課去重）與最近匯入日期。 */
+  const sourceIndex = useMemo(() => {
+    const map = new Map<string, { courses: Set<string>; latest: number }>();
+    for (const r of [...existing, ...existingNotes]) {
+      const url = normalizeSourceUrl(r.sourceUrl);
+      if (!url) continue;
+      const entry = map.get(url) ?? { courses: new Set<string>(), latest: 0 };
+      entry.courses.add(r.courseId ?? `${r.courseName}|${r.teacher}`);
+      entry.latest = Math.max(entry.latest, r.createdAt);
+      map.set(url, entry);
+    }
+    return map;
+  }, [existing, existingNotes]);
+  const duplicateLinkInfo = useCallback((url: string | undefined | null) => {
+    const hit = sourceIndex.get(normalizeSourceUrl(url));
+    return hit ? { count: hit.courses.size, date: formatDraftTime(hit.latest) } : null;
+  }, [sourceIndex]);
+  const singleDupLink = duplicateLinkInfo(sourceUrl.trim() || extractSourceUrl(text));
+  const batchDupLink = duplicateLinkInfo(batchSourceUrl.trim() || extractSourceUrl(batchText));
+  const queueDupUrls = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const a of queue) {
+      const u = normalizeSourceUrl(a.sourceUrl);
+      if (u) seen.set(u, (seen.get(u) ?? 0) + 1);
+    }
+    return seen;
+  }, [queue]);
 
   // 重複旗標一次算好傳給卡片，不在每張卡 render 時重掃
   const duplicateFlags = useMemo(() => {
@@ -823,7 +924,13 @@ export default function ManualImport({
     return { summary: `${scoreText}；${noteText}。`, anySaved, anyError, failedNames, validCount: valid.length };
   }, [courseIndex, createdBy, existing, existingNotes]);
 
-  async function handleSave() {
+  async function handleSave(force = false) {
+    const unmatched = drafts.filter((d) => !d.courseId);
+    if (!force && unmatched.length) {
+      setUnmatchedConfirm({ kind: "single", names: unmatched.map((d) => d.courseName || "未命名") });
+      return;
+    }
+    setUnmatchedConfirm(null);
     const unresolved = drafts.flatMap((d, i) =>
       (d.unresolvedScores ?? []).map((u) =>
         `候選 ${i + 1}「${d.courseName || "未命名"}」${{ sweet: "甜", cool: "涼", content: "料", push: "推" }[u.field]} ${u.value}`));
@@ -869,7 +976,17 @@ export default function ManualImport({
     })).filter((a) => a.text);
     if (!items.length) return;
     setQueue((q) => [...q, ...items]);
-    setBatchMessage({ ok: true, text: `已加入 ${items.length} 篇到佇列，可繼續貼下一篇，或按「全部解析」。` });
+    const dupWarnings = items.flatMap((a) => {
+      const dup = duplicateLinkInfo(a.sourceUrl);
+      const inQueue = queue.some((x) => normalizeSourceUrl(x.sourceUrl) &&
+        normalizeSourceUrl(x.sourceUrl) === normalizeSourceUrl(a.sourceUrl));
+      return [
+        ...(dup ? [`⚠ 有一篇連結已匯入過（${dup.count} 筆，${dup.date}）`] : []),
+        ...(inQueue ? ["⚠ 有一篇與佇列中另一篇連結重複"] : []),
+      ];
+    });
+    setBatchMessage({ ok: dupWarnings.length === 0,
+      text: `已加入 ${items.length} 篇到佇列，可繼續貼下一篇，或按「全部解析」。${dupWarnings.join("；")}` });
   }
 
   function handleAddBatchText() {
@@ -913,7 +1030,13 @@ export default function ManualImport({
     setBatchMessage({ ok: true, text: `共 ${queue.length} 篇、${all.length} 門：自動對應 ${all.length - review} 門、需確認 ${review} 門、重複 ${all.filter((d) => d.duplicate).length} 門。只需處理展開的需確認筆，其餘已勾選，按「一鍵儲存全部」。` });
   }
 
-  async function handleSaveBatch() {
+  async function handleSaveBatch(force = false) {
+    const unmatchedIncluded = batchDrafts.filter((d) => d.include && !d.courseId && !d.unresolvedScores?.length);
+    if (!force && unmatchedIncluded.length) {
+      setUnmatchedConfirm({ kind: "batch", names: unmatchedIncluded.map((d) => d.courseName || "未命名") });
+      return;
+    }
+    setUnmatchedConfirm(null);
     const included = batchDrafts.filter((d) => d.include);
     const blocked = included.filter((d) => d.unresolvedScores?.length);
     const toSave = included.filter((d) => !d.unresolvedScores?.length);
@@ -938,6 +1061,152 @@ export default function ManualImport({
     await reload();
     if (retained.length === 0) batchTextRef.current?.focus();
   }
+
+
+  // ---- 一鍵編輯模式 ----
+  // 進入編輯模式時載入全部已匯入紀錄，疊上未儲存的編輯草稿（刷新不遺失）
+  useEffect(() => {
+    if (mode !== "edit" || editInit.current || !existingLoaded) return;
+    editInit.current = true;
+    const built = buildEditRecords(existing, existingNotes);
+    const stored = loadDraft<{ records: EditRecord[] }>(EDIT_DRAFT_KEY);
+    if (stored?.data?.records?.length) {
+      const byKey = new Map(stored.data.records.map((r) => [r.key, r]));
+      const merged = built.map((r) => {
+        const saved = byKey.get(r.key);
+        return saved ? { ...r, ...saved, orig: r.orig } : r;
+      });
+      setEditRecords(merged);
+      const dirty = merged.filter((r) => editSnapshot(r) !== r.orig).length;
+      if (dirty) setEditMessage({ ok: true, text: `已還原編輯草稿（${formatDraftTime(stored.savedAt)}），有 ${dirty} 筆未儲存修改。` });
+    } else {
+      setEditRecords(built);
+    }
+  }, [mode, existingLoaded, existing, existingNotes]);
+
+  // 編輯中修改自動暫存
+  useEffect(() => {
+    if (!editInit.current || !editRecords.length) return;
+    const t = setTimeout(() => {
+      const dirty = editRecords.filter((r) => editSnapshot(r) !== r.orig);
+      if (dirty.length) saveDraft(EDIT_DRAFT_KEY, { records: editRecords });
+      else clearDraft(EDIT_DRAFT_KEY);
+    }, 500);
+    return () => clearTimeout(t);
+  }, [editRecords]);
+
+  useEffect(() => {
+    if (unmatchedConfirm) document.getElementById("unmatched-confirm")
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [unmatchedConfirm]);
+
+  const editDirtyCount = useMemo(
+    () => editRecords.filter((r) => editSnapshot(r) !== r.orig).length, [editRecords]);
+
+  const updateEditRecord = useCallback((i: number, patch: Partial<Draft>) => {
+    setEditRecords((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  }, []);
+
+  async function handleSaveEdits() {
+    const dirty = editRecords.filter((r) => editSnapshot(r) !== r.orig);
+    if (!dirty.length) {
+      setEditMessage({ ok: true, text: "沒有修改，不用儲存。" });
+      return;
+    }
+    setBusy(true);
+    setEditMessage({ ok: true, text: `儲存 ${dirty.length} 筆修改中…` });
+    let scores = [...existing];
+    let notes = [...existingNotes];
+    let ok = 0;
+    const failed: string[] = [];
+    for (const r of dirty) {
+      try {
+        if (r.deleted) {
+          if (r.scoreId) { await deleteExternalScore(r.scoreId, scores); scores = scores.filter((x) => x.id !== r.scoreId); }
+          if (r.noteId) { await deletePrivateNote(r.noteId, notes); notes = notes.filter((x) => x.id !== r.noteId); }
+          ok++; continue;
+        }
+        const course = r.courseId ? courseIndex.byId.get(r.courseId) : undefined;
+        const push = r.push ?? computeAutoPush(r.sweet, r.cool, r.content);
+        const fields = {
+          courseId: r.courseId,
+          courseName: course?.nameZh ?? r.courseName.trim(),
+          teacher: course?.teacher ?? r.teacher.trim(),
+          sweet: r.sweet, cool: r.cool, content: r.content, push,
+          pushAuto: r.push == null || r.pushAuto === true,
+          grade: r.grade && r.grade !== "其他/不透露" ? r.grade : undefined,
+          semester: r.semester?.trim() || undefined,
+          sourceUrl: r.sourceUrl.trim() || undefined,
+          sourceLabel: r.sourceLabel.trim() || "外部來源",
+        };
+        const hasScore = r.sweet != null || r.cool != null || r.content != null || push != null;
+        const fingerprint = contentFingerprint({ ...r, push });
+        // 私人筆記（內文）
+        if (r.noteId) {
+          await updatePrivateNote(r.noteId,
+            { ...syncPatch(fields), text: r.text, adminOnly: r.adminOnly === true, fingerprint }, notes);
+          notes = notes.map((n) => n.id === r.noteId ? { ...n, ...fields, text: r.text } : n);
+        } else if (r.text.trim()) {
+          const created = await addPrivateNote({
+            ...fields, text: r.text.trim(), adminOnly: r.adminOnly === true,
+            fingerprint, createdBy,
+          });
+          notes = [created, ...notes];
+        }
+        // 公開分數
+        if (r.adminOnly || !hasScore) {
+          if (r.scoreId) {
+            await setExternalScoreStatus(r.scoreId, "hidden", scores);
+            scores = scores.map((x) => x.id === r.scoreId ? { ...x, status: "hidden" as const } : x);
+          }
+        } else if (r.scoreId) {
+          const original = scores.find((x) => x.id === r.scoreId);
+          const status = resolveEditedStatus(original?.status ?? r.status, r.status, r.courseId);
+          await updateExternalScore(r.scoreId, { ...syncPatch(fields), status, fingerprint }, scores);
+          scores = scores.map((x) => x.id === r.scoreId ? { ...x, ...fields, status } : x);
+        } else {
+          const status = r.courseId ? ("active" as const) : ("pending" as const);
+          const res = await saveExternalScores([{ ...fields, status, fingerprint, createdBy }], scores);
+          if (res.failed.length) throw new Error(res.failed[0].error);
+          scores = [...res.saved, ...scores];
+        }
+        ok++;
+      } catch (e) {
+        const code = (e as { code?: string })?.code ?? (e instanceof Error ? e.message : String(e));
+        failed.push(`${r.courseName || "未命名"}（${code}）`);
+      }
+    }
+    setBusy(false);
+    await reload();
+    if (failed.length) {
+      setEditMessage({ ok: false, text: `已儲存 ${ok} 筆，失敗 ${failed.length} 筆：${failed.join("；")}。修改保留在草稿，可修正後再按一次。` });
+      return;
+    }
+    clearDraft(EDIT_DRAFT_KEY);
+    editInit.current = false;
+    setEditRecords([]);
+    setEditMessage({ ok: true, text: `已儲存全部 ${ok} 筆修改，前台平均與排行榜即時反映。` });
+  }
+
+  const editVisible = useMemo(() => {
+    const q = editSearch.trim().toLowerCase();
+    let list = editRecords.filter((r) => {
+      if (editFilter === "pending" && r.courseId) return false;
+      if (editFilter === "noscore" && !(r.sweet == null && r.cool == null && r.content == null && r.push == null)) return false;
+      if (q && !`${r.courseName} ${r.teacher} ${r.text} ${r.sourceUrl}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if (editFilter === "group") {
+      list = [...list].sort((a, b) =>
+        (a.sourceUrl || "￿").localeCompare(b.sourceUrl || "￿") || b.createdAt - a.createdAt);
+    }
+    return list;
+  }, [editRecords, editFilter, editSearch]);
+  const EDIT_PAGE_SIZE = 20;
+  const editPageCount = Math.max(1, Math.ceil(editVisible.length / EDIT_PAGE_SIZE));
+  const editPageItems = editVisible.slice(
+    Math.min(editPage, editPageCount - 1) * EDIT_PAGE_SIZE,
+    (Math.min(editPage, editPageCount - 1) + 1) * EDIT_PAGE_SIZE);
 
   const batchStats = useMemo(() => ({
     articles: queue.length,
@@ -975,6 +1244,9 @@ export default function ManualImport({
         <button className={mode === "batch" ? "tab active" : "tab"} onClick={() => setMode("batch")}>
           批次匯入{queue.length ? `（佇列 ${queue.length} 篇）` : ""}
         </button>
+        <button className={mode === "edit" ? "tab active" : "tab"} onClick={() => setMode("edit")}>
+          編輯模式（一鍵編輯已匯入）
+        </button>
       </div>
       {!canEdit && <p className="small muted">你的角色沒有內容管理權限（需 super 或 content）。</p>}
 
@@ -994,6 +1266,11 @@ export default function ManualImport({
           <input value={sourceLabel} onChange={(e) => setSourceLabel(e.target.value)} placeholder="Dcard" />
         </div>
       </div>
+      {singleDupLink && (
+        <p className="small" role="alert" style={{ color: "#c92a2a", fontWeight: 700 }}>
+          ⚠ 這篇連結已匯入過（{singleDupLink.count} 筆，{singleDupLink.date}）。可以繼續貼，同來源同課程儲存時會自動跳過；若是同一篇不用再匯入。
+        </p>
+      )}
       <label>學期（選填，如 1142）</label>
       <input value={semester} onChange={(e) => setSemester(e.target.value)} placeholder="1142" />
       <p>
@@ -1035,6 +1312,11 @@ export default function ManualImport({
       </div>
       <label>這篇來源連結（選填，文章含連結會自動擷取）</label>
       <input value={batchSourceUrl} onChange={(e) => setBatchSourceUrl(e.target.value)} placeholder="https://www.dcard.tw/…" />
+      {batchDupLink && (
+        <p className="small" role="alert" style={{ color: "#c92a2a", fontWeight: 700 }}>
+          ⚠ 這篇連結已匯入過（{batchDupLink.count} 筆，{batchDupLink.date}）。可以繼續加入，同來源同課程儲存時會自動跳過。
+        </p>
+      )}
       <div className="row gap wrap" style={{ marginTop: 8 }}>
         <button className="btn" disabled={!canEdit || !batchText.trim()} onClick={handleAddBatchText}>
           加入佇列（Ctrl+Enter）
@@ -1055,6 +1337,10 @@ export default function ManualImport({
             <p key={i} className="small">
               第 {i + 1} 篇：{a.text.replace(/\s+/g, " ").slice(0, 40)}…
               {a.sourceUrl ? `（來源 ${a.sourceUrl}）` : "（無來源連結，以內容指紋判重）"}
+              {(() => { const dup = duplicateLinkInfo(a.sourceUrl); return dup ? (
+                <span style={{ color: "#c92a2a", fontWeight: 700 }}> ⚠ 已匯入過（{dup.count} 筆，{dup.date}）</span>) : null; })()}
+              {(queueDupUrls.get(normalizeSourceUrl(a.sourceUrl)) ?? 0) > 1 && (
+                <span style={{ color: "#c92a2a", fontWeight: 700 }}> ⚠ 與佇列中另一篇連結重複</span>)}
               <button className="text-btn" onClick={() => setQueue(queue.filter((_, j) => j !== i))}>移除</button>
             </p>
           ))}
@@ -1117,7 +1403,158 @@ export default function ManualImport({
       )}
       </>)}
 
-      <ExistingList existing={existing} existingNotes={existingNotes} courseIndex={courseIndex} canEdit={canEdit} onChanged={reload} />
+
+      {unmatchedConfirm && (
+        <div className="card" role="alert" id="unmatched-confirm" style={{ borderColor: "#e67700" }}>
+          <p className="small" style={{ color: "#e67700", fontWeight: 700 }}>
+            ⚠ 有 {unmatchedConfirm.names.length} 門還沒選對應課程：{unmatchedConfirm.names.join("、")}。
+            先存待對應的話不會公開、不計入平均，之後可在編輯模式補對應。
+          </p>
+          <div className="row gap wrap">
+            <button className="btn secondary" onClick={() => setUnmatchedConfirm(null)}>
+              回去選對應
+            </button>
+            <button className="btn" disabled={busy} onClick={() => {
+              const kind = unmatchedConfirm.kind;
+              setUnmatchedConfirm(null);
+              if (kind === "single") void handleSave(true); else void handleSaveBatch(true);
+            }}>
+              先存待對應
+            </button>
+          </div>
+        </div>
+      )}
+
+      {mode === "edit" && (<>
+        <p className="small muted">
+          一鍵編輯所有已匯入紀錄：和匯入候選相同的卡片，可改分數、評價內文、對應課程、僅自己看與狀態，
+          改完按「儲存全部修改」只寫有改的筆數。修改會自動暫存，刷新不遺失。
+        </p>
+        <div className="tabs" style={{ marginBottom: 10 }}>
+          {([["all", `全部 ${editRecords.length}`],
+            ["pending", `待對應 ${editRecords.filter((r) => !r.courseId).length}`],
+            ["noscore", "無分數"], ["group", "依來源文章分組"]] as const).map(([v, label]) => (
+            <button key={v} className={editFilter === v ? "tab active" : "tab"}
+              onClick={() => { setEditFilter(v); setEditPage(0); }}>{label}</button>
+          ))}
+        </div>
+        <input value={editSearch} placeholder="搜尋課名、老師、內文或來源連結…"
+          onChange={(e) => { setEditSearch(e.target.value); setEditPage(0); }} />
+        <p className="small">
+          顯示 {editVisible.length} 筆{editDirtyCount ? `・已修改 ${editDirtyCount} 筆未儲存` : ""}
+        </p>
+        <p>
+          <button className="btn" disabled={!canEdit || busy || !editDirtyCount}
+            onClick={() => void handleSaveEdits()}>
+            {busy ? "儲存中…" : `儲存全部修改（${editDirtyCount} 筆）`}
+          </button>
+        </p>
+        {editMessage && (
+          <p className="small" role="alert"
+            style={{ color: editMessage.ok ? "#2b8a3e" : "#c92a2a", fontWeight: 600 }}>
+            {editMessage.text}
+          </p>
+        )}
+        {!existingLoaded && <p className="muted">載入已匯入紀錄中…</p>}
+        {editPageItems.map((r, idx) => {
+          const globalIndex = editRecords.indexOf(r);
+          const expanded = expandedEdit.includes(r.key);
+          const dirty = editSnapshot(r) !== r.orig;
+          const prev = idx > 0 ? editPageItems[idx - 1] : null;
+          const showGroupHeader = editFilter === "group" &&
+            (!prev || normalizeSourceUrl(prev.sourceUrl) !== normalizeSourceUrl(r.sourceUrl));
+          const course = r.courseId ? courseIndex.byId.get(r.courseId) : undefined;
+          return (
+            <div key={r.key}>
+              {showGroupHeader && (
+                <p className="small" style={{ fontWeight: 700, marginTop: 14 }}>
+                  來源文章：{r.sourceUrl
+                    ? <a href={r.sourceUrl} target="_blank" rel="noreferrer" style={{ color: "#c2255c" }}>{r.sourceUrl}</a>
+                    : "（無來源連結）"}
+                </p>
+              )}
+              <div className="card" style={{ padding: "8px 12px", opacity: r.deleted ? 0.5 : 1 }}>
+                <span className="small">
+                  <b>{course?.nameZh ?? r.courseName}</b>・{course?.teacher ?? r.teacher}
+                  ・甜 {fmtScore(r.sweet)} 涼 {fmtScore(r.cool)} 料 {fmtScore(r.content)} 推 {fmtScore(r.push)}
+                  {r.grade ? `・成績 ${r.grade}` : ""}
+                  {r.courseId ? "" : "・⚠ 待對應"}
+                  {r.status === "hidden" ? "・已隱藏" : ""}
+                  {r.adminOnly ? "・僅自己看" : ""}
+                  {r.deleted ? "・已標記刪除" : dirty ? "・✎ 已修改" : ""}
+                </span>
+                <button className="text-btn" onClick={() =>
+                  setExpandedEdit(expanded ? expandedEdit.filter((x) => x !== r.key) : [...expandedEdit, r.key])}>
+                  {expanded ? "收合" : "展開編輯"}
+                </button>
+              </div>
+              {expanded && (<>
+                <DraftCard draft={r} index={globalIndex} duplicate={false}
+                  courseIndex={courseIndex} onUpdate={updateEditRecord}
+                  removeLabel={r.deleted ? "取消刪除" : "刪除此筆"}
+                  onRemove={(i) => setEditRecords(editRecords.map((x, j) =>
+                    j === i ? { ...x, deleted: !x.deleted } : x))} />
+                <div className="card">
+                  <div className="grid2">
+                    <div>
+                      <label>來源連結</label>
+                      <input value={r.sourceUrl} placeholder="https://…"
+                        onChange={(e) => setEditRecords(editRecords.map((x) =>
+                          x.key === r.key ? { ...x, sourceUrl: e.target.value } : x))} />
+                    </div>
+                    <div>
+                      <label>來源標籤</label>
+                      <input value={r.sourceLabel}
+                        onChange={(e) => setEditRecords(editRecords.map((x) =>
+                          x.key === r.key ? { ...x, sourceLabel: e.target.value } : x))} />
+                    </div>
+                    <div>
+                      <label>狀態</label>
+                      <select value={r.status}
+                        onChange={(e) => setEditRecords(editRecords.map((x) =>
+                          x.key === r.key ? { ...x, status: e.target.value as ExternalScoreStatus } : x))}>
+                        <option value="active">公開（計入平均與排行榜）</option>
+                        <option value="hidden">隱藏</option>
+                        <option value="pending">待對應（不公開）</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="row gap wrap">
+                    {r.status !== "hidden" ? (
+                      <button className="btn secondary" onClick={() => setEditRecords(editRecords.map((x) =>
+                        x.key === r.key ? { ...x, status: "hidden" as const } : x))}>
+                        隱藏此筆
+                      </button>
+                    ) : (
+                      <button className="btn secondary" onClick={() => setEditRecords(editRecords.map((x) =>
+                        x.key === r.key ? { ...x, status: "active" as const } : x))}>
+                        恢復顯示
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </>)}
+            </div>
+          );
+        })}
+        {editPageCount > 1 && (
+          <div className="row gap wrap" style={{ marginTop: 10 }}>
+            <button className="btn secondary" disabled={editPage <= 0}
+              onClick={() => setEditPage(Math.max(0, editPage - 1))}>上一頁</button>
+            <span className="small">第 {Math.min(editPage, editPageCount - 1) + 1} / {editPageCount} 頁（每頁 {EDIT_PAGE_SIZE} 筆）</span>
+            <button className="btn secondary" disabled={editPage >= editPageCount - 1}
+              onClick={() => setEditPage(Math.min(editPageCount - 1, editPage + 1))}>下一頁</button>
+          </div>
+        )}
+        <p style={{ marginTop: 10 }}>
+          <button className="btn" disabled={!canEdit || busy || !editDirtyCount}
+            onClick={() => void handleSaveEdits()}>
+            {busy ? "儲存中…" : `儲存全部修改（${editDirtyCount} 筆）`}
+          </button>
+        </p>
+      </>)}
+
+      {mode !== "edit" && <ExistingList existing={existing} existingNotes={existingNotes} courseIndex={courseIndex} canEdit={canEdit} onChanged={reload} />}
     </div>
   );
 }
