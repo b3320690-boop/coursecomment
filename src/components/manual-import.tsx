@@ -196,6 +196,7 @@ function useDebounced<T>(value: T, ms = 180): T {
  */
 const DraftCard = memo(function DraftCard({
   draft: d, index, duplicate, courseIndex, onUpdate, onRemove, removeLabel = "移除此候選",
+  anchorId, flash = false,
 }: {
   draft: Draft;
   index: number;
@@ -204,6 +205,8 @@ const DraftCard = memo(function DraftCard({
   onUpdate: (i: number, patch: Partial<Draft>) => void;
   onRemove: (i: number) => void;
   removeLabel?: string;
+  anchorId?: string;
+  flash?: boolean;
 }) {
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounced(search);
@@ -217,10 +220,17 @@ const DraftCard = memo(function DraftCard({
     [courseIndex, debouncedSearch]
   );
   const selected = d.courseId ? courseIndex.byId.get(d.courseId) : undefined;
+  const unmatched = !d.courseId;
   return (
-    <div className="card">
+    <div id={anchorId} className={flash ? "card card-flash" : "card"}
+      style={unmatched ? { border: "2px solid #e67700", background: "#fff8e6" } : undefined}>
       <div className="row between wrap gap">
-        <b>候選 {index + 1}</b>
+        <b>候選 {index + 1}
+          {unmatched && (
+            <span style={{ marginLeft: 8, background: "#e67700", color: "#fff", borderRadius: 999,
+              padding: "2px 10px", fontSize: 13, fontWeight: 700 }}>⚠ 未對應課程</span>
+          )}
+        </b>
         <span className="small muted">信心 {Math.round(d.confidence * 100)}%{d.headerHint ? `・${d.headerHint}` : ""}</span>
       </div>
       {d.warnings.map((w) => <p key={w} className="small" style={{ color: "#e67700" }}>⚠ {w}</p>)}
@@ -728,6 +738,34 @@ export default function ManualImport({
     const t = setInterval(() => setGeminiElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
     return () => clearInterval(t);
   }, [geminiBusy]);
+  // 未對應自動跳轉：解析後捲到第一門未對應、選好後跳下一門，可關閉（存裝置）
+  const [autoJump, setAutoJump] = useState(true);
+  useEffect(() => {
+    try { setAutoJump(localStorage.getItem("hktt:import-auto-jump") !== "0"); } catch { /* 忽略 */ }
+  }, []);
+  const toggleAutoJump = useCallback((v: boolean) => {
+    setAutoJump(v);
+    try { localStorage.setItem("hktt:import-auto-jump", v ? "1" : "0"); } catch { /* 忽略 */ }
+  }, []);
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const jumpCursor = useRef<Record<string, number>>({});
+  const scrollToCard = useCallback((id: string) => {
+    setTimeout(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      setFlashId(id);
+      setTimeout(() => setFlashId((f) => (f === id ? null : f)), 1800);
+    }, 120);
+  }, []);
+  /** 跳到清單中下一門未對應（from 之後找，找不到繞回開頭）；回傳是否跳了。 */
+  const jumpToUnmatched = useCallback(
+    (kind: "single" | "batch", list: { courseId: string | null }[], from = -1) => {
+      const idxs = list.map((d, i) => (d.courseId ? -1 : i)).filter((i) => i >= 0);
+      if (!idxs.length) return false;
+      const next = idxs.find((i) => i > from) ?? idxs[0];
+      jumpCursor.current[kind] = next;
+      scrollToCard(`import-${kind}-${next}`);
+      return true;
+    }, [scrollToCard]);
   const [restoredAt, setRestoredAt] = useState<number | null>(null);
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const draftHydrated = useRef(false);
@@ -885,7 +923,8 @@ export default function ManualImport({
     const priv = next.filter((d) => d.sweet == null && d.cool == null && d.content == null && d.push == null).length;
     setMessage(`解析出 ${next.length} 門課（自動對應 ${next.length - review} 門、需確認 ${review} 門${priv ? `、無分數私人心得 ${priv} 門（朋友看得到）` : ""}），確認後按「確認儲存」或 Ctrl+Enter。` +
       (review >= 3 ? "需確認較多，也可以按「用 Gemini 解析」重新解析這篇。" : ""));
-  }, [text, sourceUrl, parseToDrafts]);
+    if (autoJump) jumpToUnmatched("single", next);
+  }, [text, sourceUrl, parseToDrafts, autoJump, jumpToUnmatched]);
 
   /** 用 Gemini 解析單篇：結果進同一預覽，文章與草稿不遺失。 */
   const handleGeminiParse = useCallback(async () => {
@@ -905,12 +944,13 @@ export default function ManualImport({
       setGeminiMessage({ ok: true,
         text: `Gemini 解析出 ${next.length} 門課（自動對應 ${next.length - review} 門、需確認對應 ${review} 門），請逐筆核對後按「確認儲存」。` });
       setMessage("");
+      if (autoJump) jumpToUnmatched("single", next);
     } catch (e) {
       setGeminiMessage({ ok: false, text: e instanceof Error ? e.message : "Gemini 解析失敗，文章與草稿都還在。" });
     } finally {
       setGeminiBusy(false);
     }
-  }, [text, sourceUrl, geminiKey, geminiModel, candidatesToDrafts]);
+  }, [text, sourceUrl, geminiKey, geminiModel, candidatesToDrafts, autoJump, jumpToUnmatched]);
 
   /** 測試金鑰：最小請求，成功/失敗都明確顯示，不會沒反應。 */
   const handleTestGeminiKey = useCallback(async () => {
@@ -941,14 +981,24 @@ export default function ManualImport({
   }, [text, mode, canEdit, handleParse]);
 
   const updateDraft = useCallback((i: number, patch: Partial<Draft>) => {
-    setDrafts((ds) => ds.map((d, j) => (j === i ? { ...d, ...patch } : d)));
-  }, []);
+    setDrafts((ds) => {
+      const wasUnmatched = !ds[i]?.courseId;
+      const next = ds.map((d, j) => (j === i ? { ...d, ...patch } : d));
+      if (autoJump && wasUnmatched && patch.courseId) jumpToUnmatched("single", next, i);
+      return next;
+    });
+  }, [autoJump, jumpToUnmatched]);
   const removeDraft = useCallback((i: number) => {
     setDrafts((ds) => ds.filter((_, j) => j !== i));
   }, []);
   const updateBatchDraft = useCallback((i: number, patch: Partial<Draft>) => {
-    setBatchDrafts((ds) => ds.map((d, j) => (j === i ? { ...d, ...patch } : d)));
-  }, []);
+    setBatchDrafts((ds) => {
+      const wasUnmatched = !ds[i]?.courseId;
+      const next = ds.map((d, j) => (j === i ? { ...d, ...patch } : d));
+      if (autoJump && wasUnmatched && patch.courseId) jumpToUnmatched("batch", next, i);
+      return next;
+    });
+  }, [autoJump, jumpToUnmatched]);
   const removeBatchDraft = useCallback((i: number) => {
     setBatchDrafts((ds) => ds.filter((_, j) => j !== i));
   }, []);
@@ -1123,6 +1173,7 @@ export default function ManualImport({
     setParsing(false);
     const review = all.filter((d) => candidateNeedsReview(d, d.courseId, d.duplicate)).length;
     setBatchMessage({ ok: true, text: `共 ${queue.length} 篇、${all.length} 門：自動對應 ${all.length - review} 門、需確認 ${review} 門、重複 ${all.filter((d) => d.duplicate).length} 門。只需處理展開的需確認筆，其餘已勾選，按「一鍵儲存全部」。` });
+    if (autoJump) jumpToUnmatched("batch", all);
   }
 
   /** 批次逐篇用 Gemini 解析：取代該篇候選，其餘篇不動；重複旗標整批重算。 */
@@ -1317,8 +1368,22 @@ export default function ManualImport({
     () => editRecords.filter((r) => editSnapshot(r) !== r.orig).length, [editRecords]);
 
   const updateEditRecord = useCallback((i: number, patch: Partial<Draft>) => {
-    setEditRecords((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  }, []);
+    setEditRecords((rs) => {
+      const wasUnmatched = !rs[i]?.courseId;
+      const next = rs.map((r, j) => (j === i ? { ...r, ...patch } : r));
+      if (autoJump && wasUnmatched && patch.courseId) {
+        const pending = next.filter((r) => !r.courseId && !r.deleted);
+        const target = pending[0];
+        if (target) {
+          setEditFilter("pending"); setEditSearch("");
+          setEditPage(Math.floor(pending.indexOf(target) / 20));
+          setExpandedEdit((prev) => [...new Set([...prev, target.key])]);
+          scrollToCard(`import-edit-${target.key}`);
+        }
+      }
+      return next;
+    });
+  }, [autoJump, scrollToCard]);
 
   async function handleSaveEdits() {
     const dirty = editRecords.filter((r) => editSnapshot(r) !== r.orig);
@@ -1571,8 +1636,24 @@ export default function ManualImport({
           ＋手動新增一門
         </button>
       </p>
+      {drafts.length > 0 && (
+        <div className="row gap wrap" style={{ alignItems: "center", margin: "8px 0" }}>
+          {drafts.some((d) => !d.courseId) ? (
+            <button className="btn secondary" style={{ borderColor: "#e67700", color: "#e67700", fontWeight: 700 }}
+              onClick={() => jumpToUnmatched("single", drafts, jumpCursor.current.single ?? -1)}>
+              ⚠ 未對應 {drafts.filter((d) => !d.courseId).length} 門，點我跳到下一門
+            </button>
+          ) : <span className="small" style={{ color: "#2b8a3e", fontWeight: 700 }}>✓ 全部已對應課程</span>}
+          <label className="small" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+            <input type="checkbox" style={{ width: "auto" }} checked={autoJump}
+              onChange={(e) => toggleAutoJump(e.target.checked)} />
+            選好對應後自動跳下一門未對應
+          </label>
+        </div>
+      )}
       {drafts.map((d, i) => (
         <DraftCard key={i} draft={d} index={i} duplicate={duplicateFlags[i] ?? false}
+          anchorId={`import-single-${i}`} flash={flashId === `import-single-${i}`}
           courseIndex={courseIndex} onUpdate={updateDraft} onRemove={removeDraft} />
       ))}
       {drafts.length > 0 && (
@@ -1676,18 +1757,31 @@ export default function ManualImport({
             需確認 {batchStats.review} 門、同來源重複 {batchStats.duplicates} 門，已勾選儲存 {batchStats.included} 筆。
             只有需確認的展開，其餘收合。
           </p>
-          <p>
+          <div className="row gap wrap" style={{ alignItems: "center", margin: "8px 0" }}>
             <button className="btn" disabled={!canEdit || busy} onClick={() => void handleSaveBatch()}>
               {busy ? "儲存中…" : `一鍵儲存全部（已勾選 ${batchStats.included} 筆）`}
             </button>
-          </p>
+            {batchDrafts.some((d) => !d.courseId) ? (
+              <button className="btn secondary" style={{ borderColor: "#e67700", color: "#e67700", fontWeight: 700 }}
+                onClick={() => jumpToUnmatched("batch", batchDrafts, jumpCursor.current.batch ?? -1)}>
+                ⚠ 未對應 {batchDrafts.filter((d) => !d.courseId).length} 門，點我跳到下一門
+              </button>
+            ) : <span className="small" style={{ color: "#2b8a3e", fontWeight: 700 }}>✓ 全部已對應課程</span>}
+            <label className="small" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+              <input type="checkbox" style={{ width: "auto" }} checked={autoJump}
+                onChange={(e) => toggleAutoJump(e.target.checked)} />
+              選好對應後自動跳下一門未對應
+            </label>
+          </div>
           {batchDrafts.map((d, i) => {
             const review = candidateNeedsReview(d, d.courseId, d.duplicate);
             const expanded = review || expandedBatch.includes(i);
             const course = d.courseId ? courseIndex.byId.get(d.courseId) : undefined;
             return (
-              <div key={i}>
-                <div className="card" style={{ padding: "8px 12px" }}>
+              <div key={i} id={`import-batch-${i}`}>
+                <div className={flashId === `import-batch-${i}` ? "card card-flash" : "card"}
+                  style={{ padding: "8px 12px",
+                    ...(!d.courseId ? { border: "2px solid #e67700", background: "#fff8e6" } : {}) }}>
                   <label style={{ display: "flex", gap: 8, alignItems: "center", margin: 0 }}>
                     <input type="checkbox" checked={d.include} style={{ width: "auto" }}
                       onChange={(e) => setBatchDrafts(batchDrafts.map((x, j) => j === i ? { ...x, include: e.target.checked } : x))} />
@@ -1695,7 +1789,7 @@ export default function ManualImport({
                       第 {d.articleIndex + 1} 篇・<b>{course?.nameZh ?? d.courseName}</b>・{course?.teacher ?? d.teacher}
                       ・甜 {fmtScore(d.sweet)} 涼 {fmtScore(d.cool)} 料 {fmtScore(d.content)} 推 {fmtScore(d.push)}
                       {d.grade ? `・成績 ${d.grade}` : ""}
-                      {d.duplicate ? "・⚠ 同來源重複，儲存會跳過" : review ? "・⚠ 需確認" : "・✓ 自動對應"}
+                      {!d.courseId ? "・⚠ 未對應課程" : d.duplicate ? "・⚠ 同來源重複，儲存會跳過" : review ? "・⚠ 需確認" : "・✓ 自動對應"}
                     </span>
                     {!review && (
                       <button className="text-btn" onClick={() =>
@@ -1729,8 +1823,13 @@ export default function ManualImport({
             先存待對應的話不會公開、不計入平均，之後可在編輯模式補對應。
           </p>
           <div className="row gap wrap">
-            <button className="btn secondary" onClick={() => setUnmatchedConfirm(null)}>
-              回去選對應
+            <button className="btn secondary" onClick={() => {
+              const kind = unmatchedConfirm.kind;
+              setUnmatchedConfirm(null);
+              if (kind === "single") jumpToUnmatched("single", drafts);
+              else jumpToUnmatched("batch", batchDrafts);
+            }}>
+              回去選對應（跳到未對應那門）
             </button>
             <button className="btn" disabled={busy} onClick={() => {
               const kind = unmatchedConfirm.kind;
@@ -1766,6 +1865,28 @@ export default function ManualImport({
         <p className="small">
           顯示 {editVisible.length} 筆{editDirtyCount ? `・已修改 ${editDirtyCount} 筆未儲存` : ""}
         </p>
+        <div className="row gap wrap" style={{ alignItems: "center", margin: "8px 0" }}>
+          {editRecords.some((r) => !r.courseId && !r.deleted) ? (
+            <button className="btn secondary" style={{ borderColor: "#e67700", color: "#e67700", fontWeight: 700 }}
+              onClick={() => {
+                const pending = editRecords.filter((r) => !r.courseId && !r.deleted);
+                const cur = jumpCursor.current.edit ?? -1;
+                const target = pending[(cur + 1) % pending.length];
+                jumpCursor.current.edit = pending.indexOf(target);
+                setEditFilter("pending"); setEditSearch("");
+                setEditPage(Math.floor(pending.indexOf(target) / EDIT_PAGE_SIZE));
+                setExpandedEdit((prev) => [...new Set([...prev, target.key])]);
+                scrollToCard(`import-edit-${target.key}`);
+              }}>
+              ⚠ 未對應 {editRecords.filter((r) => !r.courseId && !r.deleted).length} 門，點我跳到下一門
+            </button>
+          ) : <span className="small" style={{ color: "#2b8a3e", fontWeight: 700 }}>✓ 全部已對應課程</span>}
+          <label className="small" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+            <input type="checkbox" style={{ width: "auto" }} checked={autoJump}
+              onChange={(e) => toggleAutoJump(e.target.checked)} />
+            選好對應後自動跳下一門未對應
+          </label>
+        </div>
         <p>
           <button className="btn" disabled={!canEdit || busy || !editDirtyCount}
             onClick={() => void handleSaveEdits()}>
@@ -1796,12 +1917,15 @@ export default function ManualImport({
                     : "（無來源連結）"}
                 </p>
               )}
-              <div className="card" style={{ padding: "8px 12px", opacity: r.deleted ? 0.5 : 1 }}>
+              <div id={`import-edit-${r.key}`}
+                className={flashId === `import-edit-${r.key}` ? "card card-flash" : "card"}
+                style={{ padding: "8px 12px", opacity: r.deleted ? 0.5 : 1,
+                  ...(!r.courseId && !r.deleted ? { border: "2px solid #e67700", background: "#fff8e6" } : {}) }}>
                 <span className="small">
                   <b>{course?.nameZh ?? r.courseName}</b>・{course?.teacher ?? r.teacher}
                   ・甜 {fmtScore(r.sweet)} 涼 {fmtScore(r.cool)} 料 {fmtScore(r.content)} 推 {fmtScore(r.push)}
                   {r.grade ? `・成績 ${r.grade}` : ""}
-                  {r.courseId ? "" : "・⚠ 待對應"}
+                  {r.courseId ? "" : "・⚠ 未對應課程"}
                   {r.status === "hidden" ? "・已隱藏" : ""}
                   {r.adminOnly ? "・僅自己看" : ""}
                   {r.deleted ? "・已標記刪除" : dirty ? "・✎ 已修改" : ""}
@@ -1813,6 +1937,7 @@ export default function ManualImport({
               </div>
               {expanded && (<>
                 <DraftCard draft={r} index={globalIndex} duplicate={false}
+                  flash={flashId === `import-edit-${r.key}`}
                   courseIndex={courseIndex} onUpdate={updateEditRecord}
                   removeLabel={r.deleted ? "取消刪除" : "刪除此筆"}
                   onRemove={(i) => setEditRecords(editRecords.map((x, j) =>
