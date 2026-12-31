@@ -179,6 +179,29 @@ function findScoreHits(text: string): ScoreHit[] {
         : `${FIELD_LABEL[field]} 原文 ${m[2]} → 換算 ${fmt(value)}`,
     });
   }
+  // 無標籤、單獨一行的分數視為推分：「4/5」「4.5/5」「8/10」「4.5分」「4.5顆星」
+  // （編號標題下一行只寫分數的文章，如「1-體適能 林宗正\n4/5\n心得…」）
+  for (const m of text.matchAll(/(?:^|\n)[ \t]*(\d+(?:\.\d+)?)[ \t]*(?:\/[ \t]*(100|10|5)(?!\d)|(分|顆星))[ \t]*(?=\n|$)/g)) {
+    const raw = parseFloat(m[1]);
+    const denominator = m[2] ? parseInt(m[2], 10) : null;
+    const start = m.index + m[0].indexOf(m[1]);
+    const base = { field: "push" as ScoreField, start, end: start + m[0].trim().length };
+    if (denominator != null) {
+      if (raw > denominator) continue;
+      const value = clampScore((raw / denominator) * 5);
+      if (value == null) continue;
+      hits.push({
+        ...base, value,
+        ...(denominator !== 5
+          ? { conversion: `推 原文 ${m[1]}/${denominator} → 換算 ${value.toFixed(2).replace(/0$/, "")}` }
+          : {}),
+      });
+    } else if (raw <= 5) {
+      // 「90分」單獨一行多半是修課成績，不當推分；<=5 才視為推分
+      const value = clampScore(raw);
+      if (value != null) hits.push({ ...base, value });
+    }
+  }
   // 無標籤、單獨一行的星號視為推薦程度，如「★★★★☆」
   for (const m of text.matchAll(/(?:^|\n)[ \t]*([★☆]{2,5}(?:\.5)?)[ \t]*(?=\n|$)/g)) {
     const filled = (m[1].match(/★/g) ?? []).length;
@@ -282,7 +305,7 @@ function looksLikeTeacher(s: string): boolean {
 function cleanHeaderLine(line: string): string {
   return line
     .replace(/^[\s#>*\-•·\d]+[.、)）:：]?\s*/, "")
-    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\[([^\]]*)\]/g, " $1 ")
     .replace(/#\S+/g, " ")
     .replace(/\b\d{3}[-/][12]\b/g, " ") // 學期如 114-2
     .replace(/\s+/g, " ")
@@ -416,6 +439,12 @@ function guessCourseTeacher(segment: string): CourseGuess {
   // 「台灣海岸環境 曾以帆」「現今科技與社會 張玉泉、張美濙、于松桓」（課名 老師）
   // 「傅安德 醫學學術英文表達」（老師 課名）
   let tokens = header.split(/\s+/).filter(Boolean);
+  // 分類前綴不是課名：「跨院 醫學媒體識讀與生醫文獻導讀 劉勃佑」→ 去掉「跨院」
+  // （「運動與健康：體適能」冒號前綴是課名一部分，不在此列）
+  if (tokens.length >= 3 &&
+      /^(跨院|跨院選修|博雅|博雅課程|通識|通識課程|體育|系必修|系選修|必修|選修|英文|服學|服務學習|研究所|大學部|其他)$/.test(tokens[0])) {
+    tokens = tokens.slice(1);
+  }
   // 年級前綴不是課名：「大一上 數位系統設計 李教授」→ 課名數位系統設計、老師李
   if (tokens.length >= 2 && /^(大[一二三四五]|碩[一二三]|博[一二三四])[上下]?$/.test(tokens[0])) {
     tokens = tokens.slice(1);
@@ -475,7 +504,10 @@ function cleanBodyText(rawBody: string): string {
   if (cut >= 0) lines = lines.slice(0, cut);
   lines = lines.filter((l) =>
     !/^(修課成績|最後成績|期末成績|學期成績|成績)\s*(是|為)?\s*[:：]?\s*(A\+|A-|A|B\+|B-|B|C\+|C-|C|D|E|F|不通過|未通過|通過|\d{1,3}(\.\d+)?\s*分?)$/.test(l) &&
-    !/^(給分|難度|推薦程度|推薦指數|推薦度|推薦|甜度|涼度|內容|料|推|甜|涼)\s*[:：]?\s*[🌝🌕🌖🌔🌗🌓🌘🌒🌚🌑]{1,5}$/u.test(l));
+    !/^(給分|難度|推薦程度|推薦指數|推薦度|推薦|甜度|涼度|內容|料|推|甜|涼)\s*[:：]?\s*[🌝🌕🌖🌔🌗🌓🌘🌒🌚🌑]{1,5}$/u.test(l) &&
+    // 單獨一行的分數（推分）與只有標籤分數的行不進內文
+    !/^\d+(\.\d+)?\s*\/\s*(5|10|100)$/.test(l) &&
+    !/^(甜度|涼度|輕鬆度|內容|料度|推薦程度|推薦指數|推薦分數|推薦度|推薦|總評|整體評價|推|甜|涼|料)\s*(是|為)?\s*[:：]?\s*\d+(\.\d+)?\s*(\/\s*(5|10|100)|分|顆星)?$/.test(l));
   const isJunk = (l: string) =>
     !l || /^[-—_=~*]+$/.test(l) || CATEGORY_RE.test(l) || CHAPTER_RE.test(l) ||
     /^(修課成績|成績)\s*[:：]/.test(l);
@@ -721,6 +753,144 @@ function parseNumberedTeacherArticle(text: string): ImportCandidate[] | null {
 }
 
 /**
+ * 通用切分 fallback：特定格式都對不上、或分數群組數明顯少於標題數時使用。
+ * 以「標題行」為錨點切段，標題辨識涵蓋各種編號寫法：
+ * 「1.課名 老師」「1-課名 老師」「1、課名」「(1)課名」「一、課名 老師」
+ * 「【課名】老師」「[課名] 老師」「# 課名」，以及下一行就是分數的短標題行。
+ * 每段擷取課名/老師/分數/內文；信心低的段落也保留為需確認候選，不丟棄。
+ */
+const GENERIC_NUMBERED_RE =
+  /^\s*(?:\d{1,2}\s*[.、)）\-—:：]|[(（]\d{1,2}[)）]|[一二三四五六七八九十ㄧ]{1,3}\s*[、.．:：]|#{1,3}\s+)\s*(.+)$/;
+const GENERIC_BRACKET_RE = /^\s*(?:【([^】]{2,40})】|\[([^\]]{2,40})\])\s*(.*)$/;
+const SCORE_LINE_RE =
+  /^\d+(\.\d+)?\s*\/\s*(5|10|100)$|^[★☆]{2,5}(\.5)?$|^(給分|難度|甜度|涼度|輕鬆度|內容|料度|推薦程度|推薦指數|推薦分數|推薦度|推薦|總評|整體評價|推|甜|涼|料)\s*(是|為)?\s*[:：]?\s*(\d|[🌝🌕🌖🌔🌗🌓🌘🌒🌚🌑★☆])/u;
+const CATEGORY_WORDS = new Set([
+  "跨院", "跨院選修", "博雅", "通識", "體育", "系必修", "系選修", "必修", "選修",
+  "英文", "服學", "服務學習", "其他", "研究所", "大學部", "中文", "國文",
+]);
+
+interface GenericHeader { lineIndex: number; offset: number; headerText: string; numbered: boolean }
+
+function detectGenericHeaders(text: string): GenericHeader[] {
+  const lines = text.split("\n");
+  const headers: GenericHeader[] = [];
+  let offset = 0;
+  const offsets = lines.map((l) => { const s = offset; offset += l.length + 1; return s; });
+  lines.forEach((raw, i) => {
+    const line = normalizeText(raw).trim();
+    if (!line || line.length > 50) return;
+    if (CHAPTER_RE.test(line) || /^[-—_=~*]{3,}$/.test(line)) return;
+    let headerText: string | null = null;
+    let numbered = false;
+    const num = line.match(GENERIC_NUMBERED_RE);
+    const bracket = line.match(GENERIC_BRACKET_RE);
+    if (num) { headerText = num[1].trim(); numbered = true; }
+    else if (bracket) {
+      headerText = [bracket[1] ?? bracket[2], bracket[3]].filter(Boolean).join(" ").trim();
+      numbered = true;
+    } else {
+      // 無編號短標題：下一非空行是分數行才算錨點，避免心得句子誤判
+      if (!looksLikeHeader(cleanHeaderLine(line))) return;
+      const next = lines.slice(i + 1, i + 4).map((l) => normalizeText(l).trim()).find(Boolean);
+      if (!next || !SCORE_LINE_RE.test(next)) return;
+      headerText = line;
+    }
+    if (!headerText || headerText.length < 2 || headerText.length > 45) return;
+    if (/[。，！？；…]/.test(headerText)) return;
+    if (NOISE_RE.test(headerText) || CATEGORY_RE.test(headerText)) return;
+    if (CATEGORY_WORDS.has(headerText)) return; // 「一、跨院」是分類不是課
+    if (SCORE_LINE_RE.test(headerText)) return;
+    headers.push({ lineIndex: i, offset: offsets[i], headerText, numbered });
+  });
+  return headers;
+}
+
+function parseGenericArticle(text: string): ImportCandidate[] {
+  const headers = detectGenericHeaders(text);
+  if (!headers.length) return [];
+  const out: ImportCandidate[] = [];
+  headers.forEach((h, idx) => {
+    const segEnd = idx + 1 < headers.length ? headers[idx + 1].offset : text.length;
+    const segment = text.slice(h.offset, segEnd);
+    const nl = segment.indexOf("\n");
+    const body = nl >= 0 ? segment.slice(nl + 1) : "";
+    const guess = guessCourseTeacher(h.headerText);
+    // 段內前幾行若有「老師：」標籤，補上老師
+    if (!guess.teacher) {
+      const lt = body.split("\n").slice(0, 4).join("\n")
+        .match(/(?:授課老師|授課教師|開課教師|老師|教師|教授)\s*[:：]\s*([^\n,，;；]+)/);
+      if (lt) guess.teacher = cleanHeaderLine(lt[1]).replace(/(老師|教授)$/, "").trim();
+    }
+    const scores: Record<ScoreField, number | null> = { sweet: null, cool: null, push: null, content: null };
+    const scoreConversions: string[] = [];
+    const unresolvedScores: { field: ScoreField; value: number }[] = [];
+    for (const hit of findScoreHits(body)) {
+      if (hit.value != null && scores[hit.field] == null) {
+        scores[hit.field] = hit.value;
+        if (hit.conversion) scoreConversions.push(hit.conversion);
+      }
+      if (hit.unresolvedValue != null && !unresolvedScores.some((u) => u.field === hit.field)) {
+        unresolvedScores.push({ field: hit.field, value: hit.unresolvedValue });
+      }
+    }
+    const hasScore = Object.values(scores).some((v) => v != null) || unresolvedScores.length > 0;
+    const bodyText = cleanBodyText(body);
+    // 段落要有分數、老師或足夠內文才保留；編號標題但什麼都沒有的多半是內文條列
+    if (!hasScore && !guess.teacher && bodyText.length < 20) return;
+    if (!guess.courseName) return;
+    let pushAuto = false;
+    if (scores.push == null && !unresolvedScores.some((u) => u.field === "push")) {
+      const auto = computeAutoPush(scores.sweet, scores.cool, scores.content);
+      if (auto != null) { scores.push = auto; pushAuto = true; }
+    }
+    const warnings: string[] = [];
+    if (!guess.teacher) warnings.push("未辨識到老師，請確認");
+    for (const u of unresolvedScores) {
+      warnings.push(`${FIELD_LABEL[u.field]}分數 ${u.value} 未寫分母，可能是 ${u.value <= 10 ? "10" : "100"} 分制，請確認換算或手動修改後才能儲存`);
+    }
+    if (hasScore) {
+      const missing = (["sweet", "cool", "push"] as ScoreField[])
+        .filter((f) => scores[f] == null && !unresolvedScores.some((u) => u.field === f))
+        .map((f) => FIELD_LABEL[f]);
+      if (missing.length) warnings.push(`缺${missing.join("、")}分數`);
+    }
+    const confidence = Math.min(0.95,
+      0.4 + (guess.courseName ? 0.15 : 0) + (guess.teacher ? 0.2 : 0) +
+      (scores.push != null ? 0.2 : 0));
+    if (confidence < 0.6) warnings.push("通用切分信心較低，請確認課名/老師/分數");
+    const { headerStart: _hs, ...rest } = guess;
+    out.push({
+      ...rest, headerHint: h.headerText,
+      grade: rest.grade ?? extractGrade(segment),
+      ...scores, text: bodyText, confidence, warnings,
+      ...(scoreConversions.length ? { scoreConversions } : {}),
+      ...(unresolvedScores.length ? { unresolvedScores } : {}),
+      ...(pushAuto ? { pushAuto } : {}),
+    });
+  });
+  return out;
+}
+
+export interface ImportDiagnostics {
+  /** 通用切分找到的標題錨點數 */
+  headerCount: number;
+  /** 找到的分數（標籤/獨立行/星號/月亮）總數 */
+  scoreCount: number;
+  /** 通用切分可切出的候選數 */
+  genericCount: number;
+}
+
+/** 解析診斷：整篇抓不到時給管理員看找到幾個標題、幾個分數，而不是只顯示失敗。 */
+export function diagnoseManualImport(raw: string): ImportDiagnostics {
+  const text = normalizeText(raw ?? "");
+  return {
+    headerCount: detectGenericHeaders(text).length,
+    scoreCount: findScoreHits(text).length,
+    genericCount: parseGenericArticle(text).length,
+  };
+}
+
+/**
  * 解析貼上文字，輸出候選清單（一篇多課會拆成多筆）。
  * 回傳課名/老師/分數與該門課的評價內文（text，僅供管理員私人整理）；
  * headerHint 僅供預覽修正、不入庫。
@@ -735,8 +905,13 @@ export function parseManualImport(raw: string): ImportCandidate[] {
   const numberedTeacher = parseNumberedTeacherArticle(text);
   if (numberedTeacher) return numberedTeacher;
   const clusters = clusterHits(findScoreHits(text));
+  // 通用切分：標題錨點比分數群組多（分數寫法沒被認得、或無分數多門課）時改用通用切分，
+  // 避免只抓到少數幾門；信心低的段落保留為需確認候選，不丟棄。
+  const generic = parseGenericArticle(text);
+  if (generic.length >= 2 && generic.length > clusters.length) return generic;
 
   if (clusters.length === 0) {
+    if (generic.length >= 1) return generic;
     const guess = guessCourseTeacher(text);
     const looksLikeCourse = /(?:課程名稱|課程|課名)\s*[:：]/.test(text)
       || (guess.headerHint.length <= 24 && !/[。，！？]/.test(guess.headerHint));
@@ -829,6 +1004,10 @@ export function parseManualImport(raw: string): ImportCandidate[] {
       ...(unresolvedScores.length ? { unresolvedScores } : {}),
       ...(pushAuto ? { pushAuto } : {}),
     });
+  }
+  // 主解析有課名抓不到的筆、且通用切分切得出至少一樣多門時，改用通用切分結果
+  if (candidates.some((c) => !c.courseName) && generic.length >= candidates.length && generic.length > 0) {
+    return generic;
   }
   return candidates;
 }
@@ -1068,6 +1247,57 @@ export function autoMatch(
     )[0].course;
   }
   return top.course;
+}
+
+/**
+ * 目錄反查修正：解析出的課名/老師對應不到目錄時，把標題文字拿去目錄反查——
+ * 目錄課名與老師姓名都出現在標題裡就拆對（如「跨院 醫學媒體識讀與生醫文獻導讀 劉勃佑」
+ * 去掉分類前綴）；也試去掉分類前綴詞的變體，配對分數明顯較好才採用。
+ * 已能自動對應的候選不動，避免改壞。
+ */
+export function refineCandidateWithCatalog(
+  candidate: ImportCandidate,
+  courses: Course[] | CourseIndex
+): ImportCandidate {
+  const index = toIndex(courses);
+  const origMatches = matchCourses(candidate, index);
+  if (autoMatch(origMatches, candidate.teacher, candidate.semester)) return candidate;
+  const origTop = origMatches[0]?.score ?? 0;
+
+  // 1) 目錄反查：標題（headerHint+課名+老師）同時包含目錄課名與老師姓名
+  const headerNorm = normKey(
+    `${candidate.headerHint} ${candidate.courseName} ${candidate.teacher}`);
+  let best: { course: Course; rank: number } | null = null;
+  if (headerNorm.length >= 4) {
+    for (const e of index.entries) {
+      if (e.normName.length < 3 || !headerNorm.includes(e.normName)) continue;
+      const teacherHit = e.teacherParts.some(
+        (p) => p.norm.length >= 2 && headerNorm.includes(p.norm));
+      if (!teacherHit) continue;
+      const rank = e.normName.length * 2 +
+        (candidate.semester && e.semesters.has(candidate.semester) ? 5 : 0);
+      if (!best || rank > best.rank) best = { course: e.course, rank };
+    }
+  }
+  if (best) {
+    return {
+      ...candidate,
+      courseName: best.course.nameZh,
+      teacher: best.course.teacher,
+      warnings: candidate.warnings.filter((w) => !w.startsWith("未辨識到老師")),
+    };
+  }
+
+  // 2) 去分類前綴變體：「跨院 醫學…」「博雅向度四 現今科技與社會」等
+  const stripped = candidate.courseName
+    .replace(/^(跨院選修|跨院|博雅課程|博雅向度[一二三四五六]|博雅|通識課程|通識|系必修|系選修|必修|選修|體育|英文|服學|服務學習|其他)[\s:：]*/, "")
+    .trim();
+  if (stripped && stripped !== candidate.courseName) {
+    const variant = { ...candidate, courseName: stripped };
+    const top = matchCourses(variant, index)[0]?.score ?? 0;
+    if (top > origTop + 0.05) return variant;
+  }
+  return candidate;
 }
 
 /**

@@ -6,6 +6,7 @@ import {
 import { deptLabel, GRADE_OPTIONS, type Course, ExternalScore, ExternalScoreStatus } from "@/lib/types";
 import {
   parseManualImport, matchCourses, autoMatch, externalScoreKey, computeAutoPush,
+  refineCandidateWithCatalog, diagnoseManualImport,
   buildCourseIndex, searchCourses, extractSourceUrl, splitBatchArticles, candidateNeedsReview, contentFingerprint,
   type CourseIndex, type ImportCandidate,
 } from "@/lib/manualImport";
@@ -813,7 +814,8 @@ export default function ManualImport({
     const candidates = parseManualImport(raw);
     const next: Draft[] = [];
     for (let i = 0; i < candidates.length; i++) {
-      const c = candidates[i];
+      // 目錄反查修正課名/老師拆分（如去掉「跨院」分類前綴）再對應
+      const c = refineCandidateWithCatalog(candidates[i], courseIndex);
       next.push({ ...c, courseId: autoMatch(matchCourses(c, courseIndex), c.teacher, c.semester)?.id ?? null });
       if (i % 4 === 3) await new Promise((r) => setTimeout(r, 0));
     }
@@ -829,7 +831,9 @@ export default function ManualImport({
     setDrafts(next);
     setParsing(false);
     if (!next.length) {
-      setMessage("沒有解析出課程，請確認貼上內容包含課名（支援「推薦程度：5/5」、斜線標題「114-1/課名/老師/A」等寫法；無分數文章會存私人心得）。");
+      const diag = diagnoseManualImport(text);
+      setMessage(`沒有解析出課程。診斷：找到 ${diag.headerCount} 個標題、${diag.scoreCount} 個分數、通用切分 ${diag.genericCount} 門。` +
+        "可以按下方「手動新增一門」自己填課名/老師/分數，評價內文會帶入文章內容。");
       return;
     }
     const review = next.filter((d) => candidateNeedsReview(d, d.courseId, false)).length;
@@ -1279,6 +1283,16 @@ export default function ManualImport({
         </button>
       </p>
       {message && <p className="small">{message}</p>}
+      <p>
+        <button className="btn secondary" disabled={!canEdit}
+          onClick={() => setDrafts((ds) => [...ds, {
+            courseName: "", teacher: "", sweet: null, cool: null, content: null, push: null,
+            confidence: 0, warnings: ["手動新增：請填課名/老師/分數並選擇對應課程"],
+            headerHint: "手動新增", text: ds.length ? "" : text.trim(), courseId: null,
+          }])}>
+          ＋手動新增一門
+        </button>
+      </p>
       {drafts.map((d, i) => (
         <DraftCard key={i} draft={d} index={i} duplicate={duplicateFlags[i] ?? false}
           courseIndex={courseIndex} onUpdate={updateDraft} onRemove={removeDraft} />
