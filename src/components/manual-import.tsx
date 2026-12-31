@@ -17,7 +17,7 @@ import {
 import { loadPrivateNotes, savePrivateNotes, updatePrivateNote, deletePrivateNote, addPrivateNote } from "@/lib/privateNotes";
 import { findMatchingNotes, syncPatch, resolveEditedStatus } from "@/lib/importSync";
 import {
-  loadGeminiKey, saveGeminiKey, clearGeminiKey, maskGeminiKey, parseWithGemini,
+  loadGeminiKey, saveGeminiKey, clearGeminiKey, maskGeminiKey, parseWithGemini, testGeminiKey,
 } from "@/lib/geminiParse";
 import type { PrivateNote } from "@/lib/types";
 
@@ -875,6 +875,26 @@ export default function ManualImport({
     }
   }, [text, sourceUrl, geminiKey, candidatesToDrafts]);
 
+  /** 測試金鑰：最小請求，成功/失敗都明確顯示，不會沒反應。 */
+  const handleTestGeminiKey = useCallback(async () => {
+    const keyToTest = geminiKeyInput.trim() || geminiKey;
+    if (!keyToTest) {
+      setGeminiMessage({ ok: false, text: "尚未貼上金鑰：請先把金鑰貼進上方輸入框，再按「測試金鑰」或「儲存金鑰」。" });
+      return;
+    }
+    setGeminiBusy(true);
+    setGeminiMessage({ ok: true, text: "測試金鑰中，正在連線 Gemini…" });
+    try {
+      const model = await testGeminiKey(keyToTest);
+      if (geminiKeyInput.trim()) { saveGeminiKey(geminiKeyInput); setGeminiKey(geminiKeyInput.trim()); setGeminiKeyInput(""); }
+      setGeminiMessage({ ok: true, text: `✅ 金鑰可用（模型 ${model}），已存到這台裝置。貼文章後按「✨ 用 Gemini 解析」即可。` });
+    } catch (e) {
+      setGeminiMessage({ ok: false, text: `❌ 金鑰測試失敗：${e instanceof Error ? e.message : "未知錯誤"}` });
+    } finally {
+      setGeminiBusy(false);
+    }
+  }, [geminiKey, geminiKeyInput]);
+
   // 單篇加速：貼上後停頓約 0.7 秒自動解析，不用按解析按鈕；
   // 已還原草稿的文字不重解析，避免覆蓋已修正的候選。
   useEffect(() => {
@@ -1344,6 +1364,10 @@ export default function ManualImport({
               }}>
               儲存金鑰
             </button>
+            <button className="btn secondary" disabled={geminiBusy || (!geminiKey && !geminiKeyInput.trim())}
+              onClick={() => void handleTestGeminiKey()}>
+              {geminiBusy ? "測試中…" : "測試金鑰"}
+            </button>
             {geminiKey && (
               <button className="btn secondary" onClick={() => {
                 clearGeminiKey(); setGeminiKey(""); setGeminiKeyInput("");
@@ -1353,7 +1377,7 @@ export default function ManualImport({
               </button>
             )}
           </div>
-          {geminiMessage && mode === "single" && (
+          {geminiMessage && (
             <p className="small" role="alert"
               style={{ color: geminiMessage.ok ? "#2b8a3e" : "#c92a2a", fontWeight: 600 }}>
               {geminiMessage.text}
@@ -1396,6 +1420,12 @@ export default function ManualImport({
         </button>
         {!geminiKey && <span className="small muted">（先在上方設定金鑰）</span>}
       </p>
+      {geminiMessage && (
+        <p className="small" role="alert"
+          style={{ color: geminiMessage.ok ? "#2b8a3e" : "#c92a2a", fontWeight: 700 }}>
+          {geminiMessage.text}
+        </p>
+      )}
       {message && <p className="small">{message}</p>}
       <p>
         <button className="btn secondary" disabled={!canEdit}

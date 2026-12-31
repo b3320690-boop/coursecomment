@@ -8,7 +8,14 @@ import { computeAutoPush, type ImportCandidate } from "./manualImport";
  */
 
 const LS_KEY = "hktt:gemini-api-key:v1";
-export const GEMINI_MODEL = "gemini-2.5-flash";
+/** 新金鑰可能無權使用舊型號（如 gemini-2.5-flash 僅限舊使用者），依序嘗試。 */
+export const GEMINI_MODELS = [
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-2.5-flash",
+] as const;
+export const GEMINI_MODEL = GEMINI_MODELS[0];
 
 export function loadGeminiKey(): string {
   try { return localStorage.getItem(LS_KEY) ?? ""; } catch { return ""; }
@@ -114,14 +121,104 @@ export function geminiCoursesToCandidates(courses: GeminiCourse[]): ImportCandid
     });
 }
 
-function friendlyError(status: number, detail: string): string {
-  if (status === 400 && /api key/i.test(detail)) return "Gemini 金鑰無效，請檢查金鑰是否完整貼上。";
-  if (status === 400) return `Gemini 拒絕這次請求（400）：${detail.slice(0, 160)}`;
-  if (status === 401 || status === 403) return "Gemini 金鑰沒有權限或已被停用，請到 Google AI Studio 重新產生金鑰。";
-  if (status === 404) return `找不到模型 ${GEMINI_MODEL}，可能是型號已下架，請通知維護者更新。`;
-  if (status === 429) return "Gemini 免費額度已用完或請求太頻繁，請稍後再試（文章與草稿都還在）。";
-  if (status >= 500) return "Gemini 伺服器暫時忙碌，請稍後再試（文章與草稿都還在）。";
-  return `Gemini 解析失敗（${status}）：${detail.slice(0, 160)}`;
+interface GeminiErrorData {
+  error?: { message?: string; status?: string; details?: { reason?: string }[] };
+}
+
+function sanitizeDetail(detail: string, key: string): string {
+  let d = detail || "";
+  if (key) d = d.split(key).join("•••");
+  return d.replace(/AIza[0-9A-Za-z_-]+/g, "•••").replace(/AQ\.[0-9A-Za-z_-]+/g, "•••").slice(0, 300);
+}
+
+function friendlyError(status: number, detail: string, model: string): string {
+  const raw = detail ? `（Google 回傳：${detail}）` : "";
+  if (status === 400 && /api key/i.test(detail)) return `Gemini 金鑰無效，請檢查金鑰是否完整貼上。${raw}`;
+  if (status === 401 || status === 403) {
+    return "Gemini 金鑰被拒絕。最常見原因：金鑰的 API 限制只勾了「Gemini API」，但這個 endpoint 需要「Generative Language API」。" +
+      "請到 Google Cloud Console → API 和服務 → 憑證 → 點你的金鑰 → API 限制改勾「Generative Language API」→ 儲存，等 1–2 分鐘再按「測試金鑰」。" + raw;
+  }
+  if (status === 404) return `找不到模型 ${model}（可能已下架或新金鑰無權使用）。${raw}`;
+  if (status === 429) return `Gemini 免費額度已用完或請求太頻繁，請稍後再試（文章與草稿都還在）。${raw}`;
+  if (status >= 500) return `Gemini 伺服器暫時忙碌，請稍後再試（文章與草稿都還在）。${raw}`;
+  return `Gemini 請求失敗（HTTP ${status}）。${raw}`;
+}
+
+class GeminiHttpError extends Error {
+  constructor(public status: number, public detail: string, public model: string) {
+    super(friendlyError(status, detail, model));
+  }
+  /** 型號不存在/無權使用該型號時，換下一個 flash 型號再試。 */
+  get modelUnavailable(): boolean {
+    return this.status === 404 ||
+      /model.*(not found|not available|not supported|no longer|does not exist)|not.*available.*model/i.test(this.detail);
+  }
+}
+
+async function callGemini(model: string, key: string, body: unknown): Promise<{
+  candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
+  promptFeedback?: { blockReason?: string };
+}> {
+  let res: Response;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 90_000);
+  try {
+    res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      {
+        method: "POST",
+        // 新版綁服務帳戶金鑰與舊版金鑰都用 header 傳遞，不放網址
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify(body),
+        signal: ctrl.signal,
+      },
+    );
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") {
+      throw new Error("Gemini 超過 90 秒沒有回應，已取消。請再試一次（文章與草稿都還在）。");
+    }
+    throw new Error("網路連不上 Gemini（可能是瀏覽器擋下或網路問題），請檢查網路後再試（文章與草稿都還在）。");
+  } finally {
+    clearTimeout(timer);
+  }
+  const data = await res.json().catch(() => null) as (GeminiErrorData & {
+    candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
+    promptFeedback?: { blockReason?: string };
+  }) | null;
+  if (!res.ok) {
+    const reason = data?.error?.details?.map((d) => d.reason).filter(Boolean).join(", ");
+    const detail = sanitizeDetail(
+      [data?.error?.message, data?.error?.status, reason].filter(Boolean).join(" / ") ||
+      `HTTP ${res.status}，Google 沒有回傳錯誤內容`, key);
+    throw new GeminiHttpError(res.status, detail, model);
+  }
+  return data ?? {};
+}
+
+/** 依序嘗試 flash 型號；型號不可用才換下一個，其他錯誤直接回報。 */
+async function callGeminiWithFallback(key: string, body: unknown) {
+  let last: GeminiHttpError | null = null;
+  for (const model of GEMINI_MODELS) {
+    try {
+      const data = await callGemini(model, key, body);
+      return { data, model };
+    } catch (e) {
+      if (e instanceof GeminiHttpError && e.modelUnavailable) { last = e; continue; }
+      throw e;
+    }
+  }
+  throw new Error(`所有 Gemini flash 型號都無法使用。最後錯誤：${last?.message ?? "未知"}`);
+}
+
+/** 測試金鑰：送最小請求，回報可用型號；失敗 throw 中文錯誤（含 Google 原文）。 */
+export async function testGeminiKey(apiKey: string): Promise<string> {
+  const key = apiKey.trim();
+  if (!key) throw new Error("尚未設定 Gemini 金鑰，請先貼上金鑰並按「儲存金鑰」。");
+  const { model } = await callGeminiWithFallback(key, {
+    contents: [{ role: "user", parts: [{ text: "只回覆 OK" }] }],
+    generationConfig: { temperature: 0, maxOutputTokens: 16 },
+  });
+  return model;
 }
 
 /** 呼叫 Gemini 解析一篇文章，回傳候選清單；失敗 throw 中文錯誤訊息。 */
@@ -129,40 +226,25 @@ export async function parseWithGemini(article: string, apiKey: string): Promise<
   const key = apiKey.trim();
   if (!key) throw new Error("尚未設定 Gemini 金鑰，請先在上方 Gemini 設定貼上金鑰。");
   if (!article.trim()) throw new Error("沒有文章內容可解析。");
-  let res: Response;
-  try {
-    res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: `${PROMPT}\n\n--- 文章開始 ---\n${article}\n--- 文章結束 ---` }] }],
-          generationConfig: {
-            temperature: 0,
-            responseMimeType: "application/json",
-            responseSchema: RESPONSE_SCHEMA,
-          },
-        }),
-      },
-    );
-  } catch {
-    throw new Error("網路連不上 Gemini，請檢查網路後再試（文章與草稿都還在）。");
-  }
-  const data = await res.json().catch(() => null) as {
-    candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
-    promptFeedback?: { blockReason?: string };
-    error?: { message?: string };
-  } | null;
-  if (!res.ok) throw new Error(friendlyError(res.status, data?.error?.message ?? ""));
+  const { data } = await callGeminiWithFallback(key, {
+    contents: [{ role: "user", parts: [{ text: `${PROMPT}\n\n--- 文章開始 ---\n${article}\n--- 文章結束 ---` }] }],
+    generationConfig: {
+      temperature: 0,
+      responseMimeType: "application/json",
+      responseSchema: RESPONSE_SCHEMA,
+    },
+  });
   if (data?.promptFeedback?.blockReason) {
-    throw new Error("Gemini 擋下了這篇文章（內容政策），請改用規則解析或手動新增。");
+    throw new Error(`Gemini 擋下了這篇文章（內容政策：${data.promptFeedback.blockReason}），請改用規則解析或手動新增。`);
   }
   const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-  if (!text.trim()) throw new Error("Gemini 沒有回傳結果，請再試一次（文章與草稿都還在）。");
+  if (!text.trim()) {
+    const reason = data?.candidates?.[0]?.finishReason;
+    throw new Error(`Gemini 沒有回傳結果${reason ? `（finishReason: ${reason}）` : ""}，請再試一次（文章與草稿都還在）。`);
+  }
   let parsed: { courses?: GeminiCourse[] };
   try { parsed = JSON.parse(text) as { courses?: GeminiCourse[] }; }
-  catch { throw new Error("Gemini 回傳格式無法讀取，請再試一次。"); }
+  catch { throw new Error(`Gemini 回傳格式無法讀取，請再試一次。回傳開頭：${text.slice(0, 120)}`); }
   const candidates = geminiCoursesToCandidates(Array.isArray(parsed.courses) ? parsed.courses : []);
   if (!candidates.length) throw new Error("Gemini 沒有解析出課程，請確認文章內容，或改用規則解析／手動新增。");
   return candidates;
