@@ -76,9 +76,10 @@ interface EditRecord extends Draft {
   orig: string; // 初始快照 JSON，判斷有沒有改過（只寫有改的）
 }
 
-function editSnapshot(r: Omit<EditRecord, "orig">): string {
-  const { key, scoreId, noteId, createdAt, confidence, warnings, headerHint, ...rest } = r;
-  void key; void scoreId; void noteId; void createdAt; void confidence; void warnings; void headerHint;
+function editSnapshot(r: Omit<EditRecord, "orig"> & { orig?: string }): string {
+  // orig 本身必須排除，否則快照永遠含 orig 字串、每筆都被誤判已修改
+  const { key, scoreId, noteId, createdAt, confidence, warnings, headerHint, orig, ...rest } = r;
+  void key; void scoreId; void noteId; void createdAt; void confidence; void warnings; void headerHint; void orig;
   return JSON.stringify(rest);
 }
 
@@ -117,6 +118,16 @@ function buildEditRecords(scores: ExternalScore[], notes: PrivateNote[]): EditRe
     if (!usedNotes.has(note.id)) records.push(mk(null, note));
   }
   return records.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** 僅心得筆記（無對應公開分數紀錄）筆數：編輯模式總數 = 分數紀錄 + 僅心得筆記。 */
+function countNotesOnly(scores: ExternalScore[], notes: PrivateNote[]): number {
+  const used = new Set<string>();
+  for (const score of scores) {
+    const note = findMatchingNotes(score, notes).find((n) => !used.has(n.id));
+    if (note) used.add(note.id);
+  }
+  return notes.filter((n) => !used.has(n.id)).length;
 }
 
 function normalizeDraft(x: Partial<Draft> | null | undefined): Draft {
@@ -369,15 +380,18 @@ const ExistingList = memo(function ExistingList({
     () => searchCourses(courseIndex, debouncedSearch, 8),
     [courseIndex, debouncedSearch]
   );
-  const pendingCount = existing.filter((s) => s.status === "pending" || !s.courseId).length;
+  // 待對應定義與編輯模式統一：沒對應到課程（courseId 空）才算；
+  // status=pending 但已有 courseId 的是「已對應、待公開」，另外標示不混入。
+  const pendingCount = existing.filter((s) => !s.courseId).length;
+  const pendingPublishCount = existing.filter((s) => s.status === "pending" && s.courseId).length;
+  const notesOnlyCount = useMemo(() => countNotesOnly(existing, existingNotes), [existing, existingNotes]);
   const visible = useMemo(() => {
     const list = existing.filter((s) =>
       filter === "all" ? true
-        : filter === "pending" ? (s.status === "pending" || !s.courseId)
+        : filter === "pending" ? !s.courseId
         : s.status === filter);
     // 待對應置頂，方便先補齊
-    return [...list].sort((a, b) =>
-      Number(b.status === "pending" || !b.courseId) - Number(a.status === "pending" || !a.courseId));
+    return [...list].sort((a, b) => Number(!b.courseId) - Number(!a.courseId));
   }, [existing, filter]);
   const editing = existing.find((s) => s.id === editingId) ?? null;
   const matches = useMemo(
@@ -461,14 +475,20 @@ const ExistingList = memo(function ExistingList({
   return (
     <>
       <h3>已匯入的外部參考分數（{existing.length}）</h3>
+      <p className="small muted">
+        這裡只列公開分數紀錄 {existing.length} 筆；另有僅心得筆記（無分數／僅自己看）{notesOnlyCount} 筆，
+        合計 {existing.length + notesOnlyCount} 筆，與編輯模式「全部」相同。
+      </p>
       {pendingCount > 0 && (
         <p className="small" style={{ color: "#e67700", fontWeight: 600 }}>
-          ⚠ 有 {pendingCount} 筆待對應課程，點該筆「編輯」補上對應課程後就會公開並計入平均。
+          ⚠ 有 {pendingCount} 筆待對應課程（尚未對應到課程），點該筆「編輯」補上對應課程後就會公開並計入平均。
+          {pendingPublishCount > 0 && `另有 ${pendingPublishCount} 筆已對應課程但狀態為待公開（不算待對應）。`}
         </p>
       )}
       <div className="tabs" style={{ marginBottom: 10 }}>
         {([["all", `全部 ${existing.length}`], ["pending", `待對應 ${pendingCount}`],
-          ["active", "顯示中"], ["hidden", "已隱藏"]] as const).map(([v, label]) => (
+          ["active", `顯示中 ${existing.filter((x) => x.status === "active").length}`],
+          ["hidden", `已隱藏 ${existing.filter((x) => x.status === "hidden").length}`]] as const).map(([v, label]) => (
           <button key={v} className={filter === v ? "tab active" : "tab"}
             onClick={() => setFilter(v)}>{label}</button>
         ))}
@@ -484,8 +504,7 @@ const ExistingList = memo(function ExistingList({
         <div key={s.id} className="card">
           <b>{s.courseName}</b>
           <span className="muted">・{s.teacher}・甜 {fmtScore(s.sweet)} 涼 {fmtScore(s.cool)} 料 {fmtScore(s.content ?? null)} 推 {fmtScore(s.push)}
-            {s.grade ? `・修課成績 ${s.grade}` : ""}・{s.status === "active" ? "顯示中" : s.status === "hidden" ? "已隱藏" : "待對應"}
-            {!s.courseId && s.status !== "pending" ? "・未對應課程" : ""}
+            {s.grade ? `・修課成績 ${s.grade}` : ""}・{!s.courseId ? "待對應" : s.status === "active" ? "顯示中" : s.status === "hidden" ? "已隱藏" : "已對應・待公開"}
             {s.semester ? `・${s.semester}` : ""}</span>
           <p className="small muted">
             來源：{s.sourceLabel}
@@ -1729,10 +1748,15 @@ export default function ManualImport({
           一鍵編輯所有已匯入紀錄：和匯入候選相同的卡片，可改分數、評價內文、對應課程、僅自己看與狀態，
           改完按「儲存全部修改」只寫有改的筆數。修改會自動暫存，刷新不遺失。
         </p>
+        <p className="small muted">
+          全部 {editRecords.length} 筆＝公開分數紀錄 {editRecords.filter((r) => r.scoreId).length} 筆
+          ＋僅心得筆記 {editRecords.filter((r) => !r.scoreId).length} 筆（無分數／僅自己看，單篇匯入下方清單不列這部分）；
+          待對應＝尚未對應到課程，與單篇清單定義相同。
+        </p>
         <div className="tabs" style={{ marginBottom: 10 }}>
           {([["all", `全部 ${editRecords.length}`],
             ["pending", `待對應 ${editRecords.filter((r) => !r.courseId).length}`],
-            ["noscore", "無分數"], ["group", "依來源文章分組"]] as const).map(([v, label]) => (
+            ["noscore", `無分數 ${editRecords.filter((r) => r.sweet == null && r.cool == null && r.content == null && r.push == null).length}`], ["group", "依來源文章分組"]] as const).map(([v, label]) => (
             <button key={v} className={editFilter === v ? "tab active" : "tab"}
               onClick={() => { setEditFilter(v); setEditPage(0); }}>{label}</button>
           ))}
