@@ -108,7 +108,7 @@ function buildEditRecords(scores: ExternalScore[], notes: PrivateNote[]): EditRe
       courseName: base.courseName,
       teacher: base.teacher,
       sweet: base.sweet, cool: base.cool, content: base.content ?? null, push: base.push,
-      pushAuto: base.pushAuto === true ? true : undefined,
+      pushAuto: isAutoPush(base) && base.push != null ? true : undefined,
       grade: base.grade,
       semester: base.semester,
       text: note?.text ?? "",
@@ -165,7 +165,7 @@ function normalizeDraft(x: Partial<Draft> | null | undefined): Draft {
     courseId: typeof x?.courseId === "string" ? x.courseId : null,
     extraCourseIds: Array.isArray(x?.extraCourseIds)
       ? x.extraCourseIds.filter((id) => id === null || typeof id === "string") : undefined,
-    pushAuto: x?.pushAuto === true ? true : undefined,
+    pushAuto: isAutoPush({ sweet: typeof x?.sweet === "number" ? x.sweet : null, cool: typeof x?.cool === "number" ? x.cool : null, content: typeof x?.content === "number" ? x.content : null, push: typeof x?.push === "number" ? x.push : null, pushAuto: x?.pushAuto }) && typeof x?.push === "number" ? true : undefined,
     grade: typeof x?.grade === "string" && x.grade ? x.grade : undefined,
     adminOnly: x?.adminOnly === true ? true : undefined,
   };
@@ -177,6 +177,29 @@ const parseScoreInput = (v: string): number | null => {
   // 外部文章分數可能低於 1（如 0.5/5），匯入允許 0–5；10/100 分制換算保留兩位小數
   return Number.isFinite(n) && n >= 0 && n <= 5 ? Math.round(n * 100) / 100 : null;
 };
+
+/** 推分是否為系統平均：旗標遺失的舊紀錄/舊草稿，若推分恰等於分項平均也視為自動。 */
+function isAutoPush(d: { sweet: number | null; cool: number | null; content?: number | null; push: number | null; pushAuto?: boolean }): boolean {
+  if (d.pushAuto === true) return true;
+  if (d.push == null) return true;
+  const avg = computeAutoPush(d.sweet, d.cool, d.content ?? null);
+  return avg != null && Math.abs(avg - d.push) < 0.005;
+}
+
+/** 分數輸入框：本地文字狀態，允許打小數點（如 2.5）不被受控數字值吃掉。 */
+function ScoreInput({ value, onChange }: { value: number | null; onChange: (v: number | null) => void }) {
+  const [text, setText] = useState(value == null ? "" : String(value));
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!focused) setText(value == null ? "" : String(value));
+  }, [value, focused]);
+  return (
+    <input inputMode="decimal" value={text}
+      onFocus={() => setFocused(true)}
+      onBlur={() => { setFocused(false); setText(value == null ? "" : String(value)); }}
+      onChange={(e) => { setText(e.target.value); onChange(parseScoreInput(e.target.value)); }} />
+  );
+}
 
 /** 修課成績下拉：等級選項 + 文章百分制原文（如 90分）保留為自訂選項。 */
 function GradeSelect({ value, onChange }: {
@@ -342,24 +365,24 @@ const DraftCard = memo(function DraftCard({
         {(["sweet", "cool", "content", "push"] as const).map((f) => (
           <div key={f}>
             <label>{{ sweet: "甜", cool: "涼", content: "料（內容）", push: "推" }[f]}</label>
-            <input inputMode="decimal" value={d[f] ?? ""}
-              onChange={(e) => {
-                const value = parseScoreInput(e.target.value);
+            <ScoreInput value={d[f]} onChange={(value) => {
                 const next = { ...d, [f]: value };
                 onUpdate(index, {
                   [f]: value,
-                  // 手動填了分數就視為已確認，解除該欄位的待確認狀態
                   unresolvedScores: (d.unresolvedScores ?? []).filter((x) => x.field !== f),
                   ...(f === "push"
-                    ? { pushAuto: value == null } // 手動改推分後不再自動覆蓋；清空則恢復自動
-                    : (d.pushAuto || d.push == null)
+                    ? { pushAuto: value == null ? true : undefined }
+                    : isAutoPush(d)
                       ? { push: computeAutoPush(next.sweet, next.cool, next.content), pushAuto: true }
                       : {}),
                 });
               }} />
-            {f === "push" && d.pushAuto && (
-              <span className="small muted">系統以甜涼料平均計算，可手動改</span>
-            )}
+            {f === "push" && (isAutoPush(d)
+              ? <span className="small muted">系統以甜涼料平均計算，改甜涼料會即時重算；可手動改推分</span>
+              : computeAutoPush(d.sweet, d.cool, d.content) != null && (
+                <button className="text-btn" onClick={() => onUpdate(index, {
+                  push: computeAutoPush(d.sweet, d.cool, d.content), pushAuto: true })}>恢復自動計算</button>
+              ))}
           </div>
         ))}
         <div>
@@ -502,7 +525,7 @@ const ExistingList = memo(function ExistingList({
       courseId: s.courseId, courseName: s.courseName, teacher: s.teacher,
       sweet: s.sweet, cool: s.cool, content: s.content ?? null, push: s.push,
       semester: s.semester ?? "", sourceUrl: s.sourceUrl ?? "",
-      sourceLabel: s.sourceLabel, status: s.status, pushAuto: s.pushAuto === true,
+      sourceLabel: s.sourceLabel, status: s.status, pushAuto: isAutoPush(s) && s.push != null,
       grade: s.grade,
     });
   }
@@ -651,22 +674,23 @@ const ExistingList = memo(function ExistingList({
                 {(["sweet", "cool", "content", "push"] as const).map((f) => (
                   <div key={f}>
                     <label>{{ sweet: "甜", cool: "涼", content: "料（內容）", push: "推" }[f]}</label>
-                    <input inputMode="decimal" value={form[f] ?? ""}
-                      onChange={(e) => {
-                        const value = parseScoreInput(e.target.value);
+                    <ScoreInput value={form[f]} onChange={(value) => {
                         const next = { ...form, [f]: value };
                         setForm({
                           ...next,
                           ...(f === "push"
                             ? { pushAuto: value == null }
-                            : (form.pushAuto || form.push == null)
+                            : isAutoPush(form)
                               ? { push: computeAutoPush(next.sweet, next.cool, next.content), pushAuto: true }
                               : {}),
                         });
                       }} />
-                    {f === "push" && form.pushAuto && (
-                      <span className="small muted">系統以甜涼料平均計算，可手動改</span>
-                    )}
+                    {f === "push" && (isAutoPush(form)
+                      ? <span className="small muted">系統以甜涼料平均計算，改甜涼料會即時重算；可手動改推分</span>
+                      : computeAutoPush(form.sweet, form.cool, form.content) != null && (
+                        <button className="text-btn" onClick={() => setForm({
+                          ...form, push: computeAutoPush(form.sweet, form.cool, form.content), pushAuto: true })}>恢復自動計算</button>
+                      ))}
                   </div>
                 ))}
                 <div>
