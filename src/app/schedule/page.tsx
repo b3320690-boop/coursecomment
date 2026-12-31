@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useAppData } from "@/lib/store";
 import { aggregateByCourse, EMPTY_AGGREGATE, fmt } from "@/lib/aggregate";
 import { OutlineLink, ScoreBadges, showToast } from "@/components/ui";
+import { outlineUrl } from "@/lib/outline";
 import { BackButton } from "@/components/back";
 import { CourseReviewsDrawer } from "@/components/course-reviews-drawer";
 import { DeptCombobox } from "@/components/dept-combobox";
@@ -620,12 +621,14 @@ export default function SchedulePage() {
               <summary>已選清單（{selected.length} 門）</summary>
               {selected.map((s) => (
                 <p key={s.id} className="small row between gap">
-                  <span><b>{s.courseNo}</b> {s.nameZh}・{s.teacher}・{scheduleLabel(s)}
+                  <span><b>{s.courseNo}</b> {outlineUrl(semester, s.courseNo) ? (
+                      <a href={outlineUrl(semester, s.courseNo)!} target="_blank" rel="noreferrer" className="outline-name"
+                        title="點課名看學校課程大綱（新分頁）">{s.nameZh} ↗</a>
+                    ) : s.nameZh}・{s.teacher}・{scheduleLabel(s)}
                     <button type="button" className="push-link" onClick={() => setDrawerId(s.id)}
                       aria-label={`看 ${s.nameZh} 評論`}>
                       {aggOf(s).push != null ? `推 ${aggOf(s).push!.toFixed(1)}` : "看評論"} 💬
-                    </button>{" "}
-                    <OutlineLink semester={semester} courseNo={s.courseNo} label="大綱 ↗" /></span>
+                    </button></span>
                   <button className="text-btn" style={{ color: "#c92a2a" }} onClick={() => toggle(s)}>移除</button>
                   <span style={{ flexBasis: "100%" }}>{colorSwatches(s)}</span>
                 </p>
@@ -707,6 +710,7 @@ export default function SchedulePage() {
 
           {(secLoading || data.loading) && <p className="muted">載入課程中…</p>}
           {!secLoading && filtered.length === 0 && <p className="muted">沒有符合條件的班別，換個篩選試試。</p>}
+          <p className="muted small" style={{ margin: "4px 0" }}>點課程名稱看學校課程大綱（新分頁）；點推分在側邊看本站評論。</p>
           <div className="schedule-table-wrap">
             <table className="schedule-table">
               <thead><tr>
@@ -725,9 +729,14 @@ export default function SchedulePage() {
                       aria-label={`加入排課：${s.nameZh}`} style={{ width: 22, height: 22 }} />
                   </td>
                   <td className="col-name" data-label="課程">
-                    <a href={`/courses/${encodeURIComponent(s.courseId)}/`} className="course-name" style={{ fontSize: 15 }}>{s.nameZh}</a>
-                    <div className="muted small">{s.courseNo}{s.classType ? `・${s.classType}` : ""}{s.english ? "・英語授課" : ""}{" "}
-                      <OutlineLink semester={semester} courseNo={s.courseNo} label="大綱 ↗" /></div>
+                    {outlineUrl(semester, s.courseNo) ? (
+                      <a href={outlineUrl(semester, s.courseNo)!} target="_blank" rel="noreferrer"
+                        className="course-name outline-name" style={{ fontSize: 15 }}
+                        title="點課名看學校課程大綱（新分頁）">{s.nameZh} ↗</a>
+                    ) : (
+                      <a href={`/courses/${encodeURIComponent(s.courseId)}/`} className="course-name" style={{ fontSize: 15 }}>{s.nameZh}</a>
+                    )}
+                    <div className="muted small">{s.courseNo}{s.classType ? `・${s.classType}` : ""}{s.english ? "・英語授課" : ""}</div>
                     <div className="row wrap gap" style={{ marginTop: 2 }}>
                       <ScoreBadges a={a} />
                       <span className="muted small">{a.count ? `${a.count} 筆` : "尚無評價"}</span>

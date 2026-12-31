@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.5.4";
+export const APP_VERSION = "1.5.5";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,14 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.5.5",
+    date: "2026-12-31",
+    title: "排課課名連課程大綱",
+    items: [
+      "排課清單的課程名稱改為連到學校課程大綱（新分頁開啟），點推分則在側邊顯示本站評論，抽屜裡可再連到完整課程頁看詳細評論。",
+    ],
+  },
   {
     version: "1.5.4",
     date: "2026-12-31",
