@@ -1,0 +1,178 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import type { CourseSection } from "./types";
+import { SAMPLE_COURSES } from "./seed";
+
+/** 中山節次時間軸：A 早八前、1–4 上午、B 午休、5–9 下午、C–F 晚上。 */
+export const PERIODS = [
+  { code: "A", start: "7:00", end: "7:50" },
+  { code: "1", start: "8:10", end: "9:00" },
+  { code: "2", start: "9:10", end: "10:00" },
+  { code: "3", start: "10:10", end: "11:00" },
+  { code: "4", start: "11:10", end: "12:00" },
+  { code: "B", start: "12:10", end: "13:00" },
+  { code: "5", start: "13:10", end: "14:00" },
+  { code: "6", start: "14:10", end: "15:00" },
+  { code: "7", start: "15:10", end: "16:00" },
+  { code: "8", start: "16:10", end: "17:00" },
+  { code: "9", start: "17:10", end: "18:00" },
+  { code: "C", start: "18:10", end: "19:00" },
+  { code: "D", start: "19:10", end: "20:00" },
+  { code: "E", start: "20:10", end: "21:00" },
+  { code: "F", start: "21:10", end: "22:00" },
+] as const;
+export const PERIOD_INDEX = new Map<string, number>(PERIODS.map((p, i) => [p.code, i]));
+export const DAYS = ["一", "二", "三", "四", "五", "六", "日"] as const;
+
+export interface Slot { day: string; period: string }
+
+/** 班別所有上課時段（星期×節次）；未知節次代號（如 X）保留但不進課表軸。 */
+export function sectionSlots(s: CourseSection): Slot[] {
+  const out: Slot[] = [];
+  for (const day of DAYS) {
+    const codes = s.schedule?.[day];
+    if (!codes) continue;
+    for (const period of codes) out.push({ day, period });
+  }
+  return out;
+}
+
+export function scheduleLabel(s: CourseSection): string {
+  const parts = DAYS.filter((d) => s.schedule?.[d]).map((d) => `${d}${[...s.schedule[d]].join("、")}`);
+  return parts.length ? parts.join("・") : "時間未定";
+}
+
+/** 與已選班別衝堂的清單（同星期同節次）；排除自己與同課程其他班別（換班別處理）。 */
+export function conflictsWith(section: CourseSection, selected: CourseSection[]): CourseSection[] {
+  const mine = new Set(sectionSlots(section).map((x) => `${x.day}${x.period}`));
+  return selected.filter((o) => o.id !== section.id && o.courseId !== section.courseId
+    && sectionSlots(o).some((x) => mine.has(`${x.day}${x.period}`)));
+}
+
+const LS_KEY = "hkt-schedule-selected-v1";
+const EVENT = "hkt-schedule-changed";
+
+export function readSelectedIds(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(LS_KEY) ?? "[]") as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch { return []; }
+}
+
+export function writeSelectedIds(ids: string[]): void {
+  try { localStorage.setItem(LS_KEY, JSON.stringify([...new Set(ids)])); } catch { /* ignore */ }
+  window.dispatchEvent(new CustomEvent(EVENT));
+}
+
+/** 已選班別（存裝置 localStorage，刷新保留；課程頁與排課頁同步）。 */
+export function useSelectedSectionIds(): [string[], (ids: string[]) => void] {
+  const [ids, setIds] = useState<string[]>([]);
+  useEffect(() => {
+    const sync = () => setIds(readSelectedIds());
+    sync();
+    window.addEventListener(EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => { window.removeEventListener(EVENT, sync); window.removeEventListener("storage", sync); };
+  }, []);
+  const update = useCallback((next: string[]) => { setIds([...new Set(next)]); writeSelectedIds(next); }, []);
+  return [ids, update];
+}
+
+/**
+ * 加入排課（含確認）：同課程已選其他班別時問是否換班別；
+ * 衝堂時警告並可強制加入。回傳是否已加入。
+ */
+export function addSectionWithConfirm(
+  section: CourseSection,
+  allSections: CourseSection[],
+  selectedIds: string[],
+  setSelectedIds: (ids: string[]) => void,
+): boolean {
+  const byId = new Map(allSections.map((s) => [s.id, s]));
+  const selected = selectedIds.map((id) => byId.get(id)).filter((s): s is CourseSection => !!s);
+  if (selectedIds.includes(section.id)) return true;
+  const sameCourse = selected.find((s) => s.courseId === section.courseId);
+  let next = [...selectedIds];
+  if (sameCourse) {
+    if (!confirm(`「${section.nameZh}」已選了另一個班別（${sameCourse.courseNo}・${scheduleLabel(sameCourse)}）。\n要換成這個班別（${section.courseNo}・${scheduleLabel(section)}）嗎？`)) return false;
+    next = next.filter((id) => id !== sameCourse.id);
+  }
+  const conflicts = conflictsWith(section, selected.filter((s) => s.id !== sameCourse?.id));
+  if (conflicts.length) {
+    const names = conflicts.map((c) => `「${c.nameZh}」（${scheduleLabel(c)}）`).join("、");
+    if (!confirm(`⚠ 衝堂：「${section.nameZh}」（${scheduleLabel(section)}）與已選的 ${names} 時間重疊。\n仍要強制加入嗎？`)) return false;
+  }
+  setSelectedIds([...next, section.id]);
+  return true;
+}
+
+export interface SectionsData {
+  sections: CourseSection[];
+  currentSemester: string | null;
+  generatedAt: string | null;
+  source: "api" | "sample";
+}
+
+let sectionsCache: SectionsData | null = null;
+let sectionsInflight: Promise<SectionsData> | null = null;
+
+function sampleSections(): SectionsData {
+  const schedules: Record<string, string>[] = [
+    { 三: "34" }, { 一: "234", 三: "34" }, { 二: "567" }, { 五: "34" }, { 四: "678" }, { 一: "89" },
+  ];
+  return {
+    currentSemester: "1151", generatedAt: null, source: "sample",
+    sections: SAMPLE_COURSES.filter((c) => c.semester === "1151").map((c, i) => ({
+      id: `sample-sec-${c.id}`, courseId: c.id, courseNo: c.courseNo, nameZh: c.nameZh,
+      teacher: c.teacher, dept: c.dept, credit: c.credit, compulsory: c.compulsory,
+      room: "範例教室", schedule: schedules[i % schedules.length],
+      capacity: 50, enrolled: 20, remaining: 30, english: c.english, tags: c.tags,
+    })),
+  };
+}
+
+/** 目前學期班別清單（靜態 sections.json，排課頁與課程頁共用快取）。 */
+export async function loadSections(): Promise<SectionsData> {
+  if (sectionsCache) return sectionsCache;
+  if (sectionsInflight) return sectionsInflight;
+  sectionsInflight = (async (): Promise<SectionsData> => {
+    try {
+      const res = await fetch("/data/sections.json", { cache: "no-cache" });
+      if (res.ok) {
+        const data = (await res.json()) as { sections?: CourseSection[]; currentSemester?: string; generatedAt?: string };
+        if (data.sections?.length) {
+          sectionsCache = {
+            sections: data.sections,
+            currentSemester: data.currentSemester ?? null,
+            generatedAt: data.generatedAt ?? null,
+            source: "api",
+          };
+          return sectionsCache;
+        }
+      }
+    } catch { /* 落到範例班別 */ }
+    sectionsCache = sampleSections();
+    return sectionsCache;
+  })();
+  try { return await sectionsInflight; } finally { sectionsInflight = null; }
+}
+
+export function useSections(): { data: SectionsData | null; loading: boolean } {
+  const [data, setData] = useState<SectionsData | null>(sectionsCache);
+  const [loading, setLoading] = useState(!sectionsCache);
+  useEffect(() => {
+    let cancelled = false;
+    loadSections().then((d) => { if (!cancelled) { setData(d); setLoading(false); } })
+      .catch(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+  return { data, loading };
+}
+
+/** 課表色塊顏色：依課程 id 穩定配色。 */
+const PALETTE = ["#ffe3ec", "#e3f2fd", "#e6f4ea", "#fff4e0", "#f3e8fd", "#e0f7f4", "#fde8e8", "#e8eaf6", "#f1f8e9", "#fff8e1"];
+export function sectionColor(courseId: string): string {
+  let h = 0;
+  for (const ch of courseId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}

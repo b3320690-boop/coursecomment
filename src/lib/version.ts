@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.3.1";
+export const APP_VERSION = "1.4.0";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,17 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.4.0",
+    date: "2026-12-31",
+    title: "新增排課系統，含推分顯示",
+    items: [
+      "新增排課頁：左邊週課表、右邊目前學期班別清單，勾選加入課表，衝堂會紅字標示並寫明衝哪門，確認後可強制加入。",
+      "每個班別直接顯示推分與甜／涼／料、評價筆數、時間、教室、選上與餘額，可依推分排序或篩選推分門檻，邊看評價邊排課。",
+      "統計已選門數、總學分、每週節數與平均推分；已選存在裝置裡刷新保留，可匯出課表圖片、複製課號清單。",
+      "課程頁新增「加入排課」，本學期有開課的班別可直接選班別加入；首頁與我的頁也有排課入口。",
+    ],
+  },
   {
     version: "1.3.1",
     date: "2026-12-31",

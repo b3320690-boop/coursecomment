@@ -16,7 +16,7 @@ npm run dev        # http://localhost:3000
 https://github.com/dennischu0116-boop/nsysu-course-api
 
 ```bash
-npm run sync:catalog   # 產生 public/data/catalog.json 與 snapshot.json（不進版控）
+npm run sync:catalog   # 產生 public/data/catalog.json、sections.json（排課班別）與 snapshot.json（不進版控）
 ```
 
 目錄由 CDN 提供、前端快取搜尋，減少 Firestore 讀取（見 docs/ARCHITECTURE.md）。
@@ -45,6 +45,7 @@ firebase deploy --only hosting,firestore:rules,firestore:indexes
 - 首頁搜尋、熱門課程、最新心得；進階搜尋（關鍵字、系所、必選修、學期、甜涼料推最低分、排序）
 - 課程頁聚合評價（推分最醒目）、老師頁綜合分（所有評價推分直接平均）
 - 課程與老師雙排行榜（至少 3 筆才進榜，站內評價與外部參考合併計算）
+- 排課系統（/schedule）：目前學期班別清單含推分/甜涼料顯示、週課表、衝堂標示、學分與平均推分統計、匯出課表圖片；已選存裝置
 - 快速評分（只填推）／完整評分（甜涼料平均帶入推、可手動調整，標示推分來源）
 - 匿名或暱稱；心得等欄位全選填；直接上架；檢舉 3 次自動隱藏待管理員確認
 - 按讚、收藏先存裝置；同一裝置一門課一則評價，可編輯/刪除自己的文章

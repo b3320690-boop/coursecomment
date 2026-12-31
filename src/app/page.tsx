@@ -55,6 +55,7 @@ export default function Home() {
       <input placeholder="搜尋課名或老師…" value={q} onChange={(e) => setQ(e.target.value)} />
       <p className="small"><Link href="/courses" style={{ color: "#c2255c", fontWeight: 700 }}>進階搜尋 →</Link>
         <span className="muted"> 依系所、必選修、分數篩選排序</span></p>
+      <p><Link className="btn" href="/schedule">排課系統：看推分排課表 →</Link></p>
       {data.catalogSource === "sample" && !data.loading && (
         <p className="demo-tag">目前為範例目錄與示範評價；執行 npm run sync:catalog 可載入真實課程目錄</p>
       )}

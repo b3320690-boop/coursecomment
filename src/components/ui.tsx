@@ -50,6 +50,7 @@ export function TopNav() {
     <nav className="top-nav" aria-label="主導覽">
       {item("/", "首頁")}
       {item("/rankings", "排行榜")}
+      {item("/schedule", "排課")}
       {item("/favorites", "收藏")}
       {item("/my", "我的")}
       <Link href="/post" className="nav-post top-post" aria-label="評分">＋評分</Link>

@@ -1,0 +1,394 @@
+"use client";
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useAppData } from "@/lib/store";
+import { aggregateByCourse, EMPTY_AGGREGATE, fmt } from "@/lib/aggregate";
+import { ScoreBadges, showToast } from "@/components/ui";
+import { BackButton } from "@/components/back";
+import type { CourseSection } from "@/lib/types";
+import {
+  DAYS, PERIODS, PERIOD_INDEX, addSectionWithConfirm, conflictsWith, scheduleLabel,
+  sectionColor, sectionSlots, useSections, useSelectedSectionIds,
+} from "@/lib/schedule";
+
+const PAGE = 50;
+
+interface Block {
+  section: CourseSection; day: string; start: number; end: number; lane: number; lanes: number;
+}
+
+/** 同一天連續節次合成一塊；重疊（強制加入的衝堂）並排分欄。 */
+function buildBlocks(selected: CourseSection[], days: readonly string[]): Block[] {
+  const raw: Omit<Block, "lane" | "lanes">[] = [];
+  for (const s of selected) {
+    for (const day of days) {
+      const idx = [...(s.schedule?.[day] ?? "")]
+        .map((c) => PERIOD_INDEX.get(c)).filter((v): v is number => v != null).sort((a, b) => a - b);
+      let runStart: number | null = null, prev: number | null = null;
+      for (const i of idx) {
+        if (runStart == null) { runStart = i; prev = i; }
+        else if (i === prev! + 1) prev = i;
+        else { raw.push({ section: s, day, start: runStart, end: prev!, }); runStart = i; prev = i; }
+      }
+      if (runStart != null) raw.push({ section: s, day, start: runStart, end: prev! });
+    }
+  }
+  const out: Block[] = [];
+  for (const day of days) {
+    const dayBlocks = raw.filter((b) => b.day === day).sort((a, b) => a.start - b.start || a.end - b.end);
+    const laneEnds: number[] = [];
+    const placed: Block[] = [];
+    for (const b of dayBlocks) {
+      let lane = laneEnds.findIndex((end) => end < b.start);
+      if (lane < 0) { lane = laneEnds.length; laneEnds.push(b.end); } else laneEnds[lane] = b.end;
+      placed.push({ ...b, lane, lanes: 1 });
+    }
+    for (const b of placed) {
+      b.lanes = Math.max(1, ...placed.filter((o) => o.start <= b.end && b.start <= o.end).map((o) => o.lane + 1));
+      out.push(b);
+    }
+  }
+  return out;
+}
+
+export default function SchedulePage() {
+  const data = useAppData();
+  const { data: secData, loading: secLoading } = useSections();
+  const [selectedIds, setSelectedIds] = useSelectedSectionIds();
+  const [weekend, setWeekend] = useState(false);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [dept, setDept] = useState("");
+  const [compulsory, setCompulsory] = useState("");
+  const [credit, setCredit] = useState("");
+  const [day, setDay] = useState("");
+  const [period, setPeriod] = useState("");
+  const [minPush, setMinPush] = useState("");
+  const [sort, setSort] = useState("push");
+  const [noConflictOnly, setNoConflictOnly] = useState(false);
+  const [seatsOnly, setSeatsOnly] = useState(false);
+  const [shown, setShown] = useState(PAGE);
+
+  const sections = useMemo(() => secData?.sections ?? [], [secData]);
+  const byCourse = useMemo(
+    () => aggregateByCourse(data.reviews, data.externalByCourse),
+    [data.reviews, data.externalByCourse],
+  );
+  const aggOf = (s: CourseSection) => byCourse.get(s.courseId) ?? EMPTY_AGGREGATE;
+  const selected = useMemo(() => {
+    const byId = new Map(sections.map((s) => [s.id, s]));
+    return selectedIds.map((id) => byId.get(id)).filter((s): s is CourseSection => !!s);
+  }, [sections, selectedIds]);
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const days = weekend ? DAYS : DAYS.slice(0, 5);
+  const blocks = useMemo(() => buildBlocks(selected, days), [selected, days]);
+  const focused = selected.find((s) => s.id === focusedId) ?? null;
+  const weekendSelected = selected.filter((s) => s.schedule?.六 || s.schedule?.日).length;
+
+  const stats = useMemo(() => {
+    const credits = selected.reduce((a, s) => a + (s.credit ?? 0), 0);
+    const hours = selected.reduce((a, s) => a + sectionSlots(s).length, 0);
+    const pushes = selected.map((s) => aggOf(s).push).filter((v): v is number => v != null);
+    return {
+      count: selected.length, credits, hours,
+      avgPush: pushes.length ? pushes.reduce((a, b) => a + b, 0) / pushes.length : null,
+      rated: pushes.length,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, byCourse]);
+
+  const deptOptions = useMemo(
+    () => [...new Set(sections.flatMap((s) => s.depts ?? [s.dept]))].filter(Boolean).sort((a, b) => a.localeCompare(b, "zh-Hant")),
+    [sections],
+  );
+  const creditOptions = useMemo(
+    () => [...new Set(sections.map((s) => s.credit).filter((v): v is number => v != null))].sort((a, b) => a - b),
+    [sections],
+  );
+
+  const filtered = useMemo(() => {
+    const kw = q.trim().toLowerCase();
+    const min = minPush ? Number(minPush) : null;
+    const list = sections.filter((s) => {
+      if (kw && !(s.nameZh + s.teacher + s.courseNo + (s.depts ?? [s.dept]).join("") + (s.tags ?? []).join("")).toLowerCase().includes(kw)) return false;
+      if (dept && !(s.depts ?? [s.dept]).includes(dept)) return false;
+      if (compulsory === "必修" && s.compulsory !== true) return false;
+      if (compulsory === "選修" && s.compulsory === true && !s.compulsoryMixed) return false;
+      if (credit && s.credit !== Number(credit)) return false;
+      if (day && !s.schedule?.[day]) return false;
+      if (period && !Object.values(s.schedule ?? {}).some((v) => v.includes(period))) return false;
+      if (day && period && !(s.schedule?.[day] ?? "").includes(period)) return false;
+      if (min != null && (aggOf(s).push == null || aggOf(s).push! < min)) return false;
+      if (seatsOnly && (s.remaining ?? 0) <= 0) return false;
+      if (noConflictOnly && !selectedSet.has(s.id) && conflictsWith(s, selected).length) return false;
+      return true;
+    });
+    const byName = (a: CourseSection, b: CourseSection) => a.nameZh.localeCompare(b.nameZh, "zh-Hant");
+    if (sort === "push") list.sort((a, b) => (aggOf(b).push ?? -1) - (aggOf(a).push ?? -1) || aggOf(b).count - aggOf(a).count || byName(a, b));
+    else if (sort === "remaining") list.sort((a, b) => (b.remaining ?? -1) - (a.remaining ?? -1) || byName(a, b));
+    else if (sort === "credit") list.sort((a, b) => (b.credit ?? 0) - (a.credit ?? 0) || byName(a, b));
+    else list.sort(byName);
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sections, q, dept, compulsory, credit, day, period, minPush, sort, noConflictOnly, seatsOnly, selected, selectedSet, byCourse]);
+
+  const resetShown = () => setShown(PAGE);
+  const toggle = (s: CourseSection) => {
+    if (selectedSet.has(s.id)) {
+      setSelectedIds(selectedIds.filter((id) => id !== s.id));
+      showToast(`已移除「${s.nameZh}」`);
+    } else if (addSectionWithConfirm(s, sections, selectedIds, setSelectedIds)) {
+      showToast(`已加入「${s.nameZh}」`);
+    }
+  };
+
+  const copyCourseNos = async () => {
+    if (!selected.length) return;
+    const text = selected.map((s) => `${s.courseNo} ${s.nameZh} ${s.teacher} ${scheduleLabel(s)}`).join("\n");
+    try { await navigator.clipboard.writeText(text); showToast("課號清單已複製"); }
+    catch { prompt("複製課號清單：", text); }
+  };
+
+  const exportImage = () => {
+    const W = 1600, H = 1180, left = 110, top = 120;
+    const colW = (W - left - 30) / days.length;
+    const rowH = (H - top - 70) / PERIODS.length;
+    const canvas = document.createElement("canvas");
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#212529"; ctx.font = "bold 34px sans-serif";
+    ctx.fillText(`好課推推排課表${secData?.currentSemester ? `（${secData.currentSemester}）` : ""}`, 30, 52);
+    ctx.font = "22px sans-serif"; ctx.fillStyle = "#868e96";
+    ctx.fillText(`已選 ${stats.count} 門・${stats.credits} 學分・每週 ${stats.hours} 節${stats.avgPush != null ? `・平均推分 ${stats.avgPush.toFixed(1)}` : ""}`, 30, 88);
+    ctx.textAlign = "center";
+    days.forEach((d, i) => {
+      ctx.fillStyle = "#212529"; ctx.font = "bold 24px sans-serif";
+      ctx.fillText(`週${d}`, left + colW * i + colW / 2, top - 12);
+    });
+    PERIODS.forEach((p, i) => {
+      const y = top + rowH * i;
+      ctx.strokeStyle = "#e9ecef"; ctx.strokeRect(left, y, colW * days.length, rowH);
+      ctx.fillStyle = "#868e96"; ctx.font = "18px sans-serif";
+      ctx.fillText(p.code, 55, y + rowH / 2 - 4);
+      ctx.font = "15px sans-serif"; ctx.fillText(p.start, 55, y + rowH / 2 + 18);
+    });
+    ctx.textAlign = "left";
+    for (const b of blocks) {
+      const di = days.indexOf(b.day as typeof days[number]);
+      const x = left + colW * di + (colW / b.lanes) * b.lane + 3;
+      const w = colW / b.lanes - 6;
+      const y = top + rowH * b.start + 3;
+      const h = rowH * (b.end - b.start + 1) - 6;
+      ctx.fillStyle = sectionColor(b.section.courseId);
+      ctx.beginPath(); ctx.roundRect(x, y, w, h, 10); ctx.fill();
+      ctx.strokeStyle = "#c2255c"; ctx.stroke();
+      ctx.fillStyle = "#212529"; ctx.font = "bold 20px sans-serif";
+      const name = b.section.nameZh.length > 12 ? `${b.section.nameZh.slice(0, 12)}…` : b.section.nameZh;
+      ctx.fillText(name, x + 10, y + 28, w - 16);
+      ctx.font = "17px sans-serif"; ctx.fillStyle = "#495057";
+      const push = aggOf(b.section).push;
+      ctx.fillText(`${b.section.room ?? ""}${push != null ? `・推 ${push.toFixed(1)}` : ""}`, x + 10, y + 54, w - 16);
+    }
+    const a = document.createElement("a");
+    a.href = canvas.toDataURL("image/png");
+    a.download = "好課推推排課表.png";
+    a.click();
+    showToast("課表圖片已匯出");
+  };
+
+  return (
+    <div>
+      <BackButton />
+      <h1>排課{secData?.currentSemester ? `（${secData.currentSemester}）` : ""}</h1>
+      <p className="muted small">
+        目前學期班別清單，勾選加入左邊課表；推分與甜涼料是該課程（同課不同班別合併）的合併平均。
+        已選存在這台裝置，刷新保留。實際選課以學校系統為準。
+        {secData?.source === "sample" && !secLoading && <span className="demo-tag">範例班別（尚未同步真實目錄）</span>}
+      </p>
+
+      <div className="card schedule-stats">
+        <span>已選 <b>{stats.count}</b> 門</span>
+        <span>總學分 <b>{stats.credits}</b></span>
+        <span>每週 <b>{stats.hours}</b> 節</span>
+        <span>平均推分 <b>{stats.avgPush != null ? stats.avgPush.toFixed(1) : "—"}</b>
+          {stats.count > 0 && <span className="muted small">（{stats.rated}/{stats.count} 門有評價）</span>}</span>
+        <span className="row gap wrap" style={{ marginLeft: "auto" }}>
+          <button className="btn secondary" onClick={exportImage} disabled={!selected.length}>匯出課表圖片</button>
+          <button className="btn secondary" onClick={copyCourseNos} disabled={!selected.length}>複製課號清單</button>
+          <button className="btn secondary" disabled={!selected.length}
+            onClick={() => { if (confirm("確定清空已選課程？")) { setSelectedIds([]); setFocusedId(null); } }}>清空</button>
+        </span>
+      </div>
+
+      <div className="schedule-layout">
+        <section className="schedule-left">
+          <div className="row between wrap gap">
+            <h2 style={{ margin: 0 }}>課程時間表</h2>
+            <label className="row gap" style={{ margin: 0, fontWeight: 600 }}>
+              <input type="checkbox" style={{ width: "auto" }} checked={weekend}
+                onChange={(e) => setWeekend(e.target.checked)} /> 顯示週末
+            </label>
+          </div>
+          {!weekend && weekendSelected > 0 && (
+            <p className="small" style={{ color: "#e8590c" }}>有 {weekendSelected} 門已選課程在週末，勾選「顯示週末」查看。</p>
+          )}
+          <div className="timetable-scroll">
+            <div className="timetable" style={{ gridTemplateColumns: `52px repeat(${days.length}, minmax(104px, 1fr))` }}>
+              <div className="tt-head" />
+              {days.map((d) => <div key={d} className="tt-head">週{d}</div>)}
+              {PERIODS.map((p, pi) => (
+                <div key={p.code} className="tt-period" style={{ gridRow: pi + 2 }}>
+                  <b>{p.code}</b><span>{p.start}</span><span>{p.end}</span>
+                </div>
+              ))}
+              {days.map((d, di) => PERIODS.map((p, pi) => (
+                <div key={`${d}${p.code}`} className="tt-cell" style={{ gridColumn: di + 2, gridRow: pi + 2 }} />
+              )))}
+              {blocks.map((b, i) => {
+                const a = aggOf(b.section);
+                return (
+                  <button key={`${b.section.id}-${b.day}-${b.start}-${i}`} type="button"
+                    className={`tt-block${focusedId === b.section.id ? " focused" : ""}`}
+                    style={{
+                      gridColumn: days.indexOf(b.day as typeof days[number]) + 2,
+                      gridRow: `${b.start + 2} / ${b.end + 3}`,
+                      background: sectionColor(b.section.courseId),
+                      marginLeft: `calc(${(100 / b.lanes) * b.lane}% + 2px)`,
+                      width: `calc(${100 / b.lanes}% - 4px)`,
+                    }}
+                    onClick={() => setFocusedId(focusedId === b.section.id ? null : b.section.id)}
+                    title={`${b.section.nameZh}・${scheduleLabel(b.section)}`}>
+                    <span className="tt-block-name">{b.section.nameZh}</span>
+                    <span className="tt-block-meta">{b.section.room ?? ""}{a.push != null ? `・推 ${a.push.toFixed(1)}` : ""}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          {selected.length === 0 && <p className="muted small">還沒選課，從右邊清單勾選加入。</p>}
+          {focused && (
+            <div className="card" style={{ marginTop: 12 }}>
+              <b>{focused.nameZh}</b>
+              <span className="muted">・{focused.teacher}・{focused.courseNo}・{scheduleLabel(focused)}
+                {focused.room ? `・${focused.room}` : ""}・{focused.credit ?? "—"} 學分</span>
+              <div className="row gap wrap" style={{ marginTop: 8 }}>
+                <a className="btn secondary" href={`/courses/${encodeURIComponent(focused.courseId)}/`}>看課程頁</a>
+                <button className="btn secondary" onClick={() => { toggle(focused); setFocusedId(null); }}>移除這門</button>
+              </div>
+            </div>
+          )}
+          {selected.length > 0 && (
+            <details style={{ marginTop: 12 }}>
+              <summary>已選清單（{selected.length} 門）</summary>
+              {selected.map((s) => (
+                <p key={s.id} className="small row between gap">
+                  <span><b>{s.courseNo}</b> {s.nameZh}・{s.teacher}・{scheduleLabel(s)}
+                    {aggOf(s).push != null ? `・推 ${aggOf(s).push!.toFixed(1)}` : ""}</span>
+                  <button className="text-btn" style={{ color: "#c92a2a" }} onClick={() => toggle(s)}>移除</button>
+                </p>
+              ))}
+            </details>
+          )}
+        </section>
+
+        <section className="schedule-right">
+          <h2 style={{ marginTop: 0 }}>目前學期課程（{sections.length} 個班別）</h2>
+          <input placeholder="搜尋課名、老師、課號、系所…" value={q}
+            onChange={(e) => { setQ(e.target.value); resetShown(); }} />
+          <div className="schedule-filters">
+            <select value={dept} onChange={(e) => { setDept(e.target.value); resetShown(); }} aria-label="系所">
+              <option value="">全部系所</option>
+              {deptOptions.map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+            <select value={compulsory} onChange={(e) => { setCompulsory(e.target.value); resetShown(); }} aria-label="必選修">
+              <option value="">必修＋選修</option><option value="必修">必修</option><option value="選修">選修</option>
+            </select>
+            <select value={credit} onChange={(e) => { setCredit(e.target.value); resetShown(); }} aria-label="學分">
+              <option value="">全部學分</option>
+              {creditOptions.map((c) => <option key={c} value={c}>{c} 學分</option>)}
+            </select>
+            <select value={day} onChange={(e) => { setDay(e.target.value); resetShown(); }} aria-label="星期">
+              <option value="">全部星期</option>
+              {DAYS.map((d) => <option key={d} value={d}>週{d}</option>)}
+            </select>
+            <select value={period} onChange={(e) => { setPeriod(e.target.value); resetShown(); }} aria-label="節次">
+              <option value="">全部節次</option>
+              {PERIODS.map((p) => <option key={p.code} value={p.code}>第 {p.code} 節（{p.start}）</option>)}
+            </select>
+            <select value={minPush} onChange={(e) => { setMinPush(e.target.value); resetShown(); }} aria-label="推分門檻">
+              <option value="">不限推分</option>
+              {[3, 3.5, 4, 4.5].map((v) => <option key={v} value={v}>推 ≥ {v}</option>)}
+            </select>
+            <select value={sort} onChange={(e) => { setSort(e.target.value); resetShown(); }} aria-label="排序">
+              <option value="push">依推分排序</option>
+              <option value="name">依課名排序</option>
+              <option value="remaining">依餘額排序</option>
+              <option value="credit">依學分排序</option>
+            </select>
+          </div>
+          <div className="row gap wrap" style={{ margin: "8px 0" }}>
+            <label className="row gap" style={{ margin: 0, fontWeight: 600 }}>
+              <input type="checkbox" style={{ width: "auto" }} checked={noConflictOnly}
+                onChange={(e) => { setNoConflictOnly(e.target.checked); resetShown(); }} /> 只看不衝堂
+            </label>
+            <label className="row gap" style={{ margin: 0, fontWeight: 600 }}>
+              <input type="checkbox" style={{ width: "auto" }} checked={seatsOnly}
+                onChange={(e) => { setSeatsOnly(e.target.checked); resetShown(); }} /> 只看有餘額
+            </label>
+            <span className="muted small">符合 {filtered.length} 個班別</span>
+          </div>
+
+          {(secLoading || data.loading) && <p className="muted">載入課程中…</p>}
+          {!secLoading && filtered.length === 0 && <p className="muted">沒有符合條件的班別，換個篩選試試。</p>}
+          <div>
+            {filtered.slice(0, shown).map((s) => {
+              const a = aggOf(s);
+              const isSel = selectedSet.has(s.id);
+              const conflicts = isSel ? [] : conflictsWith(s, selected);
+              return (
+                <div key={s.id} className={`schedule-row${conflicts.length ? " conflict" : ""}${isSel ? " selected" : ""}`}>
+                  <input type="checkbox" checked={isSel} onChange={() => toggle(s)}
+                    aria-label={`加入排課：${s.nameZh}`} style={{ width: 22, height: 22, flexShrink: 0 }} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <a href={`/courses/${encodeURIComponent(s.courseId)}/`} className="course-name">{s.nameZh}</a>
+                    <div className="muted small">
+                      {s.courseNo}・{s.teacher}・{(s.depts ?? [s.dept]).join("、")}
+                      {s.classType ? `・${s.classType}` : ""}・{s.compulsoryMixed ? "部分單位必修" : s.compulsory ? "必修" : "選修"}
+                      ・{s.credit ?? "—"} 學分{s.english ? "・英語授課" : ""}
+                    </div>
+                    <div className="small">
+                      <b>{scheduleLabel(s)}</b>{s.room ? `・${s.room}` : ""}
+                      <span className="muted">・選上 {s.enrolled ?? "—"}/{s.capacity ?? "—"}・餘額 {s.remaining ?? "—"}</span>
+                    </div>
+                    <div className="row wrap gap" style={{ marginTop: 4 }}>
+                      <ScoreBadges a={a} />
+                      <span className="muted small">{a.count ? `${a.count} 筆評價` : "尚無評價"}</span>
+                    </div>
+                    {conflicts.length > 0 && (
+                      <div className="small" style={{ color: "#c92a2a", fontWeight: 700 }}>
+                        ⚠ 與已選「{conflicts.map((c) => c.nameZh).join("、")}」衝堂（勾選可強制加入）
+                      </div>
+                    )}
+                  </div>
+                  <div className="push-score">
+                    <div className="push-num">{fmt(a.push)}</div>
+                    <div className="muted small">推</div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {shown < filtered.length && (
+            <button className="btn secondary" style={{ width: "100%" }} onClick={() => setShown(shown + PAGE)}>
+              載入更多（還有 {filtered.length - shown} 個）
+            </button>
+          )}
+          <p className="muted small" style={{ marginTop: 16 }}>
+            找不到想排的課？<Link href="/courses" style={{ color: "#c2255c", fontWeight: 700 }}>進階搜尋</Link>可看歷年課程與評價。
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}

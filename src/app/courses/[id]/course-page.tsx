@@ -10,6 +10,7 @@ import { loadExternalScoresForCourse } from "@/lib/externalScores";
 import { aggregateExternalScores } from "@/lib/manualImport";
 import { usePathParam } from "@/lib/routeParam";
 import { useInviteNotes, noteAsReview, InviteRedeemInline } from "@/components/invite";
+import { ScheduleAddCard } from "@/components/schedule-add";
 
 const PAGE = 10;
 
@@ -122,6 +123,7 @@ export default function CoursePage() {
           ))}
         </div>
       )}
+      <ScheduleAddCard courseId={course.id} />
       <p><Link className="btn" href={`/post?course=${encodeURIComponent(course.id)}`}>我也要評分</Link></p>
       </div>
       <div className="detail-main">

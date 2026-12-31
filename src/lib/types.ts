@@ -24,6 +24,31 @@ export interface Course {
   remaining?: number | null;
 }
 
+/** 排課班別（目前學期，sections.json）：同課不同班別時間不同，排課以班別為單位；
+ * courseId 對應合併後課程，評價甜涼料推以該課程計算。跨系併班同一堂課只列一個班別。 */
+export interface CourseSection {
+  id: string;
+  courseId: string;
+  courseNo: string;
+  nameZh: string;
+  teacher: string;
+  dept: string;
+  depts?: string[];
+  classType?: string;
+  credit?: number | null;
+  compulsory?: boolean | null;
+  compulsoryMixed?: boolean;
+  room?: string | null;
+  schedule: Record<string, string>; // { "三": "34", "四": "B5" }
+  capacity?: number | null;
+  registered?: number | null;
+  enrolled?: number | null;
+  remaining?: number | null;
+  english?: boolean | null;
+  grade?: string | null;
+  tags?: string[];
+}
+
 /** 開課單位顯示：跨系併班合併後列出所有單位。 */
 export function deptLabel(c: Pick<Course, "dept" | "depts">): string {
   return c.depts?.length ? c.depts.join("、") : c.dept;
