@@ -5,6 +5,7 @@ import { useAppData } from "@/lib/store";
 import { aggregateByCourse, aggregateByTeacher, countLabel, fmt } from "@/lib/aggregate";
 import { RANKING_MIN_REVIEWS } from "@/lib/types";
 import { BackButton } from "@/components/back";
+import { OutlineLink } from "@/components/ui";
 
 const TOP_N = 50;
 
@@ -56,10 +57,15 @@ export default function Rankings() {
         <>
           <div className="rank-grid">
             {tab === "courses" && courseRows.map(({ c, a }, i) => (
-              <a key={c.id} href={`/courses/${encodeURIComponent(c.id)}/`} className="rank-row">
-                <span><b>{i + 1}.</b> {c.nameZh}<span className="muted small">・{c.teacher}・{countLabel(a)}</span></span>
+              <div key={c.id} className="rank-row">
+                <span style={{ minWidth: 0 }}>
+                  <a href={`/courses/${encodeURIComponent(c.id)}/`}>
+                    <b>{i + 1}.</b> {c.nameZh}<span className="muted small">・{c.teacher}・{countLabel(a)}</span>
+                  </a>{" "}
+                  <OutlineLink course={c} label="大綱 ↗" />
+                </span>
                 <span className="push-num" style={{ fontSize: 22 }}>{fmt(a.push)}</span>
-              </a>
+              </div>
             ))}
             {tab === "teachers" && teacherRows.map(({ t, a }, i) => (
               <a key={t} href={`/teachers/${encodeURIComponent(t)}/`} className="rank-row">

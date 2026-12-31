@@ -5,7 +5,7 @@ import type { Aggregate, CourseSection } from "@/lib/types";
 import { countLabel, fmt } from "@/lib/aggregate";
 import { aggregateExternalScores } from "@/lib/manualImport";
 import { toggleLike, reportReview, type AppData } from "@/lib/store";
-import { ReviewCard, ScoreBadges, showToast } from "@/components/ui";
+import { OutlineLink, ReviewCard, ScoreBadges, showToast } from "@/components/ui";
 import { noteAsReview, InviteRedeemInline, type InviteNotes } from "@/components/invite";
 import { scheduleLabel } from "@/lib/schedule";
 
@@ -16,8 +16,10 @@ const PAGE = 10;
  * 內容比照課程頁：合併平均、站內評價卡片、外部參考明細與來源連結；
  * 有邀請權限時外部心得同卡片混入評價串，無權限完全不讀內文。
  */
-export function CourseReviewsDrawer({ section, a, data, invite, isSelected, onToggle, onClose }: {
+export function CourseReviewsDrawer({ section, semester, a, data, invite, isSelected, onToggle, onClose }: {
   section: CourseSection;
+  /** 排課學期（組學校課程大綱連結用） */
+  semester?: string | null;
   a: Aggregate;
   data: AppData;
   invite: InviteNotes;
@@ -79,6 +81,7 @@ export function CourseReviewsDrawer({ section, a, data, invite, isSelected, onTo
             {isSelected ? "移除排課" : "加入排課"}
           </button>
           <a className="btn secondary" href={`/courses/${encodeURIComponent(courseId)}/`}>看完整課程頁</a>
+          <OutlineLink semester={semester} courseNo={section.courseNo} />
         </div>
 
         <h2 style={{ marginTop: 8 }}>評價與心得</h2>

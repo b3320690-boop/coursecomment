@@ -11,6 +11,7 @@ import { aggregateExternalScores } from "@/lib/manualImport";
 import { usePathParam } from "@/lib/routeParam";
 import { useInviteNotes, noteAsReview, InviteRedeemInline } from "@/components/invite";
 import { ScheduleAddCard } from "@/components/schedule-add";
+import { courseOutlineLinks } from "@/lib/outline";
 
 const PAGE = 10;
 
@@ -73,6 +74,24 @@ export default function CoursePage() {
           </button>
         </div>
       </div>
+      {courseOutlineLinks(course).length > 0 && (
+        <div className="card">
+          <a className="btn secondary" href={courseOutlineLinks(course)[0].url}
+            target="_blank" rel="noreferrer">學校課程大綱 ↗</a>
+          <span className="muted small" style={{ marginLeft: 8 }}>
+            最近開課學期 {courseOutlineLinks(course)[0].semester}・課號 {courseOutlineLinks(course)[0].courseNo}
+          </span>
+          {courseOutlineLinks(course).length > 1 && (
+            <p className="small" style={{ margin: "10px 0 0" }}>
+              其他班別課號大綱：
+              {courseOutlineLinks(course).slice(1).map((l) => (
+                <a key={l.courseNo} href={l.url} target="_blank" rel="noreferrer"
+                  className="outline-link" style={{ marginRight: 10 }}>{l.courseNo} ↗</a>
+              ))}
+            </p>
+          )}
+        </div>
+      )}
       {grades.total > 0 && (
         <div className="card">
           <b>修課成績分布</b>

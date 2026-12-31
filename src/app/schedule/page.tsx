@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useAppData } from "@/lib/store";
 import { aggregateByCourse, EMPTY_AGGREGATE, fmt } from "@/lib/aggregate";
-import { ScoreBadges, showToast } from "@/components/ui";
+import { OutlineLink, ScoreBadges, showToast } from "@/components/ui";
 import { BackButton } from "@/components/back";
 import { CourseReviewsDrawer } from "@/components/course-reviews-drawer";
 import { DeptCombobox } from "@/components/dept-combobox";
@@ -610,6 +610,7 @@ export default function SchedulePage() {
               <div style={{ marginTop: 8 }}>{colorSwatches(focused)}</div>
               <div className="row gap wrap" style={{ marginTop: 8 }}>
                 <a className="btn secondary" href={`/courses/${encodeURIComponent(focused.courseId)}/`}>看課程頁</a>
+                <OutlineLink semester={semester} courseNo={focused.courseNo} />
                 <button className="btn secondary" onClick={() => { toggle(focused); setFocusedId(null); }}>移除這門</button>
               </div>
             </div>
@@ -623,7 +624,8 @@ export default function SchedulePage() {
                     <button type="button" className="push-link" onClick={() => setDrawerId(s.id)}
                       aria-label={`看 ${s.nameZh} 評論`}>
                       {aggOf(s).push != null ? `推 ${aggOf(s).push!.toFixed(1)}` : "看評論"} 💬
-                    </button></span>
+                    </button>{" "}
+                    <OutlineLink semester={semester} courseNo={s.courseNo} label="大綱 ↗" /></span>
                   <button className="text-btn" style={{ color: "#c92a2a" }} onClick={() => toggle(s)}>移除</button>
                   <span style={{ flexBasis: "100%" }}>{colorSwatches(s)}</span>
                 </p>
@@ -724,7 +726,8 @@ export default function SchedulePage() {
                   </td>
                   <td className="col-name" data-label="課程">
                     <a href={`/courses/${encodeURIComponent(s.courseId)}/`} className="course-name" style={{ fontSize: 15 }}>{s.nameZh}</a>
-                    <div className="muted small">{s.courseNo}{s.classType ? `・${s.classType}` : ""}{s.english ? "・英語授課" : ""}</div>
+                    <div className="muted small">{s.courseNo}{s.classType ? `・${s.classType}` : ""}{s.english ? "・英語授課" : ""}{" "}
+                      <OutlineLink semester={semester} courseNo={s.courseNo} label="大綱 ↗" /></div>
                     <div className="row wrap gap" style={{ marginTop: 2 }}>
                       <ScoreBadges a={a} />
                       <span className="muted small">{a.count ? `${a.count} 筆` : "尚無評價"}</span>
@@ -768,7 +771,7 @@ export default function SchedulePage() {
         </section>
       </div>
       {drawerSection && (
-        <CourseReviewsDrawer key={drawerSection.courseId} section={drawerSection} a={aggOf(drawerSection)}
+        <CourseReviewsDrawer key={drawerSection.courseId} section={drawerSection} semester={semester} a={aggOf(drawerSection)}
           data={data} invite={invite} isSelected={selectedSet.has(drawerSection.id)}
           onToggle={() => toggle(drawerSection)} onClose={() => setDrawerId(null)} />
       )}

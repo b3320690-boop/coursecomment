@@ -24,6 +24,19 @@ export function ToastHost() {
 import type { Aggregate, Course, Review } from "@/lib/types";
 import { SCORE_META, deptLabel } from "@/lib/types";
 import { countLabel, fmt } from "@/lib/aggregate";
+import { courseOutlineLinks, outlineUrl } from "@/lib/outline";
+
+/** 學校課程大綱小連結（新分頁）；給 semester+courseNo 或整門 course 皆可，組不出連結時不顯示。 */
+export function OutlineLink({ course, semester, courseNo, label = "學校課程大綱 ↗" }: {
+  course?: Course; semester?: string | null; courseNo?: string | null; label?: string;
+}) {
+  const url = course ? courseOutlineLinks(course)[0]?.url : outlineUrl(semester, courseNo);
+  if (!url) return null;
+  return (
+    <a href={url} target="_blank" rel="noreferrer" className="outline-link"
+      onClick={(e) => e.stopPropagation()}>{label}</a>
+  );
+}
 
 export function BottomNav() {
   const path = usePathname();
@@ -92,6 +105,7 @@ export function CourseCard({ course, a, fav, onFav, preview }: {
           onClick={() => { onFav(); showToast(fav ? "已取消收藏" : "★ 已加入收藏"); }}>{fav ? "★" : "☆"}</button>
       </div>
     </div>
+    <div style={{ marginTop: 6 }}><OutlineLink course={course} /></div>
     {preview && (
       <a href={`/courses/${encodeURIComponent(course.id)}/`} className="small" style={{ display: "block", marginTop: 8 }}>
         <span className="muted">最新心得：</span>

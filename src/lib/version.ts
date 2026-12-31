@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.5.3";
+export const APP_VERSION = "1.5.4";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.5.4",
+    date: "2026-12-31",
+    title: "課程可連學校課程大綱",
+    items: [
+      "課程頁新增「學校課程大綱」按鈕，用最近開課學期與課號連到學校選課系統的大綱詳細說明（新分頁開啟），多班別課號各自有連結。",
+      "排課清單、評論抽屜、已選清單與課程卡片、排行榜也加了「大綱」小連結，點了直接看該班別的學校課程大綱。",
+    ],
+  },
   {
     version: "1.5.3",
     date: "2026-12-31",
