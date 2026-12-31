@@ -646,6 +646,81 @@ function parseMoonArticle(text: string): ImportCandidate[] | null {
 }
 
 /**
+ * 編號+開課教師標題行：「1.運動與健康:體適能/開課教師: 李佳倫」
+ * 「2.身心健康醫學講座/ 開課教師: 王文宏,余靈珊」（半形逗號分隔多老師）
+ * 「5.地球科學/開課教師: 楊仁凱,托星豪,張詠斌,方盈智」
+ * 這類文章常完全沒有分數與成績，只有心得，屬私人心得（朋友可見、公開不可見）。
+ * 內文提到成績（如更新段落「結果有A-」）不擷取，避免誤抓。
+ */
+function parseNumberedTeacherHeader(line: string): Omit<CourseGuess, "headerStart"> | null {
+  const m = line.match(/^\d+\s*[.、)）]\s*(.+?)\s*\/\s*開課教師\s*:\s*(.+)$/);
+  if (!m) return null;
+  const courseName = m[1].trim();
+  if (!courseName || courseName.length > 40) return null;
+  if (/[。，！？；…]/.test(courseName)) return null;
+  const teacher = m[2].split(/[,、]/).map((t) => t.trim()).filter(Boolean).join("、");
+  if (!teacher || !looksLikeTeacher(teacher)) return null;
+  return { courseName, teacher, headerHint: line };
+}
+
+/** 編號+開課教師格式整篇解析：每門標題行到下一門標題行（或文末）為一段。 */
+function parseNumberedTeacherArticle(text: string): ImportCandidate[] | null {
+  const lines = text.split("\n");
+  const starts: { offset: number; guess: Omit<CourseGuess, "headerStart"> }[] = [];
+  let offset = 0;
+  lines.forEach((raw) => {
+    const guess = parseNumberedTeacherHeader(normalizeText(raw).trim());
+    if (guess) starts.push({ offset, guess });
+    offset += raw.length + 1;
+  });
+  if (!starts.length) return null;
+  return starts.map((st, idx) => {
+    const segEnd = idx + 1 < starts.length ? starts[idx + 1].offset : text.length;
+    const segment = text.slice(st.offset, segEnd);
+    const nl = segment.indexOf("\n");
+    const body = nl >= 0 ? segment.slice(nl + 1) : "";
+    // 段內若有標籤分數一併擷取；沒有就是無分數私人心得
+    const scores: Record<ScoreField, number | null> = { sweet: null, cool: null, push: null, content: null };
+    const scoreConversions: string[] = [];
+    const unresolvedScores: { field: ScoreField; value: number }[] = [];
+    for (const h of findScoreHits(body)) {
+      if (h.value != null && scores[h.field] == null) scores[h.field] = h.value;
+      if (h.conversion) scoreConversions.push(h.conversion);
+      if (h.unresolvedValue != null && !unresolvedScores.some((u) => u.field === h.field)) {
+        unresolvedScores.push({ field: h.field, value: h.unresolvedValue });
+      }
+    }
+    let pushAuto = false;
+    if (scores.push == null && !unresolvedScores.some((u) => u.field === "push")) {
+      const auto = computeAutoPush(scores.sweet, scores.cool, scores.content);
+      if (auto != null) { scores.push = auto; pushAuto = true; }
+    }
+    const hasScore = scores.sweet != null || scores.cool != null ||
+      scores.content != null || scores.push != null;
+    const warnings: string[] = [];
+    for (const u of unresolvedScores) {
+      warnings.push(`${FIELD_LABEL[u.field]}分數 ${u.value} 未寫分母，可能是 ${u.value <= 10 ? "10" : "100"} 分制，請確認換算或手動修改後才能儲存`);
+    }
+    if (hasScore) {
+      const missing = (["sweet", "cool", "push"] as ScoreField[])
+        .filter((f) => scores[f] == null && !unresolvedScores.some((u) => u.field === f))
+        .map((f) => FIELD_LABEL[f]);
+      if (missing.length) warnings.push(`缺${missing.join("、")}分數`);
+    }
+    return {
+      ...st.guess, ...scores,
+      text: cleanBodyText(body),
+      confidence: hasScore ? 0.9 : 0.85,
+      warnings,
+      ...(scoreConversions.length ? { scoreConversions } : {}),
+      ...(unresolvedScores.length ? { unresolvedScores } : {}),
+      ...(pushAuto ? { pushAuto } : {}),
+      // 無分數心得：只存 privateNotes、不存公開分數；預設朋友（邀請成員）看得到
+    };
+  });
+}
+
+/**
  * 解析貼上文字，輸出候選清單（一篇多課會拆成多筆）。
  * 回傳課名/老師/分數與該門課的評價內文（text，僅供管理員私人整理）；
  * headerHint 僅供預覽修正、不入庫。
@@ -657,6 +732,8 @@ export function parseManualImport(raw: string): ImportCandidate[] {
   if (slash) return slash;
   const moon = parseMoonArticle(text);
   if (moon) return moon;
+  const numberedTeacher = parseNumberedTeacherArticle(text);
+  if (numberedTeacher) return numberedTeacher;
   const clusters = clusterHits(findScoreHits(text));
 
   if (clusters.length === 0) {
