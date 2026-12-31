@@ -8,14 +8,32 @@ import { computeAutoPush, type ImportCandidate } from "./manualImport";
  */
 
 const LS_KEY = "hktt:gemini-api-key:v1";
-/** 新金鑰可能無權使用舊型號（如 gemini-2.5-flash 僅限舊使用者），依序嘗試。 */
+const LS_MODEL = "hktt:gemini-model:v1";
+/**
+ * 預設用 flash-lite（快、適合結構化解析）；3.8 Flash 思考量大，長文容易逾時，
+ * 只當 fallback。新金鑰可能無權使用舊型號（如 gemini-2.5-flash），不可用自動換下一個。
+ */
 export const GEMINI_MODELS = [
-  "gemini-3.8-flash",
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
+  "gemini-3.8-flash",
   "gemini-2.5-flash",
 ] as const;
-export const GEMINI_MODEL = GEMINI_MODELS[0];
+export type GeminiModel = (typeof GEMINI_MODELS)[number];
+export const GEMINI_MODEL: GeminiModel = GEMINI_MODELS[0];
+/** 逾時自動重試用的最快型號。 */
+const FASTEST_MODEL: GeminiModel = "gemini-3.5-flash-lite";
+const TIMEOUT_MS = 180_000;
+
+export function loadGeminiModel(): GeminiModel {
+  try {
+    const m = localStorage.getItem(LS_MODEL);
+    return (GEMINI_MODELS as readonly string[]).includes(m ?? "") ? (m as GeminiModel) : GEMINI_MODEL;
+  } catch { return GEMINI_MODEL; }
+}
+export function saveGeminiModel(model: GeminiModel): void {
+  try { localStorage.setItem(LS_MODEL, model); } catch { /* ignore */ }
+}
 
 export function loadGeminiKey(): string {
   try { return localStorage.getItem(LS_KEY) ?? ""; } catch { return ""; }
@@ -155,13 +173,19 @@ class GeminiHttpError extends Error {
   }
 }
 
+class GeminiTimeoutError extends Error {
+  constructor(public model: string) {
+    super(`Gemini（${model}）超過 ${TIMEOUT_MS / 1000} 秒沒有回應，已取消。`);
+  }
+}
+
 async function callGemini(model: string, key: string, body: unknown): Promise<{
   candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
   promptFeedback?: { blockReason?: string };
 }> {
   let res: Response;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 90_000);
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
     res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -175,7 +199,7 @@ async function callGemini(model: string, key: string, body: unknown): Promise<{
     );
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") {
-      throw new Error("Gemini 超過 90 秒沒有回應，已取消。請再試一次（文章與草稿都還在）。");
+      throw new GeminiTimeoutError(model);
     }
     throw new Error("網路連不上 Gemini（可能是瀏覽器擋下或網路問題），請檢查網路後再試（文章與草稿都還在）。");
   } finally {
@@ -195,14 +219,60 @@ async function callGemini(model: string, key: string, body: unknown): Promise<{
   return data ?? {};
 }
 
-/** 依序嘗試 flash 型號；型號不可用才換下一個，其他錯誤直接回報。 */
-async function callGeminiWithFallback(key: string, body: unknown) {
+export interface GeminiOptions {
+  model?: GeminiModel;
+  /** 進度通知（目前模型、逾時換快模型重試等），供 UI 顯示。 */
+  onProgress?: (text: string) => void;
+}
+
+/** 低思考量設定：解析是結構化擷取，不需要深度思考；3.x 用 thinkingLevel、2.5 用 thinkingBudget。 */
+function thinkingConfig(model: string): Record<string, unknown> {
+  return model.startsWith("gemini-2.5")
+    ? { thinkingBudget: 0 }
+    : { thinkingLevel: "minimal" };
+}
+
+/**
+ * 依序嘗試型號（使用者選的優先，其餘照 GEMINI_MODELS 順序）：
+ * 型號不可用換下一個；逾時自動改用最快 flash-lite 重試一次；
+ * thinkingConfig 不被支援（400）時拿掉該設定重試同型號。
+ */
+async function callGeminiWithFallback(
+  key: string,
+  makeBody: (model: string, withThinking: boolean) => unknown,
+  opts: GeminiOptions = {},
+) {
+  const preferred = opts.model ?? GEMINI_MODEL;
+  const order: string[] = [preferred, ...GEMINI_MODELS.filter((m) => m !== preferred)];
   let last: GeminiHttpError | null = null;
-  for (const model of GEMINI_MODELS) {
+  let timeoutRetried = false;
+  for (let i = 0; i < order.length; i++) {
+    const model = order[i];
+    opts.onProgress?.(`Gemini 解析中（模型 ${model}）…`);
     try {
-      const data = await callGemini(model, key, body);
-      return { data, model };
+      try {
+        const data = await callGemini(model, key, makeBody(model, true));
+        return { data, model };
+      } catch (e) {
+        // thinkingConfig 格式不被該型號支援時，拿掉重試一次
+        if (e instanceof GeminiHttpError && e.status === 400 && /thinking/i.test(e.detail)) {
+          const data = await callGemini(model, key, makeBody(model, false));
+          return { data, model };
+        }
+        throw e;
+      }
     } catch (e) {
+      if (e instanceof GeminiTimeoutError) {
+        // 逾時：還沒用最快型號就換它重試一次；已是最快就換次快的 lite
+        const faster = model === FASTEST_MODEL ? "gemini-3.1-flash-lite" : FASTEST_MODEL;
+        if (!timeoutRetried && faster !== model) {
+          timeoutRetried = true;
+          opts.onProgress?.(`${model} 逾時，改用更快的 ${faster} 重試…`);
+          order.splice(i + 1, 0, faster);
+          continue;
+        }
+        throw new Error(`${e.message}已換快模型重試仍逾時，請再試一次或把文章拆短一點（文章與草稿都還在）。`);
+      }
       if (e instanceof GeminiHttpError && e.modelUnavailable) { last = e; continue; }
       throw e;
     }
@@ -211,29 +281,36 @@ async function callGeminiWithFallback(key: string, body: unknown) {
 }
 
 /** 測試金鑰：送最小請求，回報可用型號；失敗 throw 中文錯誤（含 Google 原文）。 */
-export async function testGeminiKey(apiKey: string): Promise<string> {
+export async function testGeminiKey(apiKey: string, opts: GeminiOptions = {}): Promise<string> {
   const key = apiKey.trim();
   if (!key) throw new Error("尚未設定 Gemini 金鑰，請先貼上金鑰並按「儲存金鑰」。");
-  const { model } = await callGeminiWithFallback(key, {
+  const { model } = await callGeminiWithFallback(key, (m, withThinking) => ({
     contents: [{ role: "user", parts: [{ text: "只回覆 OK" }] }],
-    generationConfig: { temperature: 0, maxOutputTokens: 16 },
-  });
+    generationConfig: {
+      temperature: 0, maxOutputTokens: 16,
+      ...(withThinking ? { thinkingConfig: thinkingConfig(m) } : {}),
+    },
+  }), opts);
   return model;
 }
 
 /** 呼叫 Gemini 解析一篇文章，回傳候選清單；失敗 throw 中文錯誤訊息。 */
-export async function parseWithGemini(article: string, apiKey: string): Promise<ImportCandidate[]> {
+export async function parseWithGemini(
+  article: string, apiKey: string, opts: GeminiOptions = {},
+): Promise<ImportCandidate[]> {
   const key = apiKey.trim();
   if (!key) throw new Error("尚未設定 Gemini 金鑰，請先在上方 Gemini 設定貼上金鑰。");
   if (!article.trim()) throw new Error("沒有文章內容可解析。");
-  const { data } = await callGeminiWithFallback(key, {
+  const { data } = await callGeminiWithFallback(key, (m, withThinking) => ({
     contents: [{ role: "user", parts: [{ text: `${PROMPT}\n\n--- 文章開始 ---\n${article}\n--- 文章結束 ---` }] }],
     generationConfig: {
       temperature: 0,
+      maxOutputTokens: 32768,
       responseMimeType: "application/json",
       responseSchema: RESPONSE_SCHEMA,
+      ...(withThinking ? { thinkingConfig: thinkingConfig(m) } : {}),
     },
-  });
+  }), opts);
   if (data?.promptFeedback?.blockReason) {
     throw new Error(`Gemini 擋下了這篇文章（內容政策：${data.promptFeedback.blockReason}），請改用規則解析或手動新增。`);
   }

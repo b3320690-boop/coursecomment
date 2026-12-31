@@ -18,6 +18,7 @@ import { loadPrivateNotes, savePrivateNotes, updatePrivateNote, deletePrivateNot
 import { findMatchingNotes, syncPatch, resolveEditedStatus } from "@/lib/importSync";
 import {
   loadGeminiKey, saveGeminiKey, clearGeminiKey, maskGeminiKey, parseWithGemini, testGeminiKey,
+  GEMINI_MODELS, loadGeminiModel, saveGeminiModel, type GeminiModel,
 } from "@/lib/geminiParse";
 import type { PrivateNote } from "@/lib/types";
 
@@ -693,7 +694,16 @@ export default function ManualImport({
   const [geminiKeyInput, setGeminiKeyInput] = useState("");
   const [geminiBusy, setGeminiBusy] = useState(false);
   const [geminiMessage, setGeminiMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => { setGeminiKey(loadGeminiKey()); }, []);
+  const [geminiModel, setGeminiModel] = useState<GeminiModel>(GEMINI_MODELS[0]);
+  const [geminiElapsed, setGeminiElapsed] = useState(0);
+  useEffect(() => { setGeminiKey(loadGeminiKey()); setGeminiModel(loadGeminiModel()); }, []);
+  // Gemini 忙碌時每秒更新已等待秒數，讓使用者知道還在跑
+  useEffect(() => {
+    if (!geminiBusy) { setGeminiElapsed(0); return; }
+    const started = Date.now();
+    const t = setInterval(() => setGeminiElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(t);
+  }, [geminiBusy]);
   const [restoredAt, setRestoredAt] = useState<number | null>(null);
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const draftHydrated = useRef(false);
@@ -859,9 +869,12 @@ export default function ManualImport({
     const found = extractSourceUrl(text);
     if (found && !sourceUrl.trim()) setSourceUrl(found);
     setGeminiBusy(true);
-    setGeminiMessage({ ok: true, text: "Gemini 解析中…" });
+    setGeminiMessage({ ok: true, text: `Gemini 解析中（模型 ${geminiModel}）…` });
     try {
-      const candidates = await parseWithGemini(text, geminiKey);
+      const candidates = await parseWithGemini(text, geminiKey, {
+        model: geminiModel,
+        onProgress: (t) => setGeminiMessage({ ok: true, text: t }),
+      });
       const next = await candidatesToDrafts(candidates);
       setDrafts(next);
       const review = next.filter((d) => !d.courseId).length;
@@ -873,7 +886,7 @@ export default function ManualImport({
     } finally {
       setGeminiBusy(false);
     }
-  }, [text, sourceUrl, geminiKey, candidatesToDrafts]);
+  }, [text, sourceUrl, geminiKey, geminiModel, candidatesToDrafts]);
 
   /** 測試金鑰：最小請求，成功/失敗都明確顯示，不會沒反應。 */
   const handleTestGeminiKey = useCallback(async () => {
@@ -885,7 +898,7 @@ export default function ManualImport({
     setGeminiBusy(true);
     setGeminiMessage({ ok: true, text: "測試金鑰中，正在連線 Gemini…" });
     try {
-      const model = await testGeminiKey(keyToTest);
+      const model = await testGeminiKey(keyToTest, { model: geminiModel });
       if (geminiKeyInput.trim()) { saveGeminiKey(geminiKeyInput); setGeminiKey(geminiKeyInput.trim()); setGeminiKeyInput(""); }
       setGeminiMessage({ ok: true, text: `✅ 金鑰可用（模型 ${model}），已存到這台裝置。貼文章後按「✨ 用 Gemini 解析」即可。` });
     } catch (e) {
@@ -893,7 +906,7 @@ export default function ManualImport({
     } finally {
       setGeminiBusy(false);
     }
-  }, [geminiKey, geminiKeyInput]);
+  }, [geminiKey, geminiKeyInput, geminiModel]);
 
   // 單篇加速：貼上後停頓約 0.7 秒自動解析，不用按解析按鈕；
   // 已還原草稿的文字不重解析，避免覆蓋已修正的候選。
@@ -1093,9 +1106,12 @@ export default function ManualImport({
     const article = queue[ai];
     if (!article) return;
     setGeminiBusy(true);
-    setBatchMessage({ ok: true, text: `Gemini 解析第 ${ai + 1} 篇中…` });
+    setBatchMessage({ ok: true, text: `Gemini 解析第 ${ai + 1} 篇中（模型 ${geminiModel}）…` });
     try {
-      const candidates = await parseWithGemini(article.text, geminiKey);
+      const candidates = await parseWithGemini(article.text, geminiKey, {
+        model: geminiModel,
+        onProgress: (t) => setBatchMessage({ ok: true, text: `第 ${ai + 1} 篇：${t}` }),
+      });
       const draftsOfArticle = await candidatesToDrafts(candidates);
       setBatchDrafts((prev) => {
         const others = prev.filter((d) => d.articleIndex !== ai);
@@ -1348,8 +1364,21 @@ export default function ManualImport({
           <p className="small muted" style={{ margin: "4px 0" }}>
             規則解析抓不完整時可用 Gemini 解析。金鑰只存在這台裝置的瀏覽器，
             不會上傳網站或資料庫；到 Google AI Studio（aistudio.google.com）登入後點左邊「Get API key」→「Create API key」即可免費取得。
-            目前狀態：{geminiKey ? `已設定（${maskGeminiKey(geminiKey)}）` : "未設定"}
+            目前狀態：{geminiKey ? `已設定（${maskGeminiKey(geminiKey)}）` : "未設定"}；
+            目前模型：{geminiModel}（flash-lite 較快，長文建議用 lite）
           </p>
+          <div className="row gap wrap" style={{ alignItems: "center", marginBottom: 6 }}>
+            <label className="small" htmlFor="gemini-model">解析模型</label>
+            <select id="gemini-model" value={geminiModel} disabled={geminiBusy}
+              onChange={(e) => {
+                const m = e.target.value as GeminiModel;
+                setGeminiModel(m); saveGeminiModel(m);
+              }}>
+              {GEMINI_MODELS.map((m) => (
+                <option key={m} value={m}>{m}{m.includes("lite") ? "（快，推薦）" : "（思考較深、較慢）"}</option>
+              ))}
+            </select>
+          </div>
           <div className="row gap wrap" style={{ alignItems: "center" }}>
             <input type="password" value={geminiKeyInput} autoComplete="off"
               onChange={(e) => setGeminiKeyInput(e.target.value)}
@@ -1366,7 +1395,7 @@ export default function ManualImport({
             </button>
             <button className="btn secondary" disabled={geminiBusy || (!geminiKey && !geminiKeyInput.trim())}
               onClick={() => void handleTestGeminiKey()}>
-              {geminiBusy ? "測試中…" : "測試金鑰"}
+              {geminiBusy ? `處理中…（已等待 ${geminiElapsed} 秒）` : "測試金鑰"}
             </button>
             {geminiKey && (
               <button className="btn secondary" onClick={() => {
@@ -1380,7 +1409,7 @@ export default function ManualImport({
           {geminiMessage && (
             <p className="small" role="alert"
               style={{ color: geminiMessage.ok ? "#2b8a3e" : "#c92a2a", fontWeight: 600 }}>
-              {geminiMessage.text}
+              {geminiMessage.text}{geminiBusy && geminiMessage.ok ? `（已等待 ${geminiElapsed} 秒）` : ""}
             </p>
           )}
         </div>
@@ -1416,7 +1445,7 @@ export default function ManualImport({
         <button className="btn" disabled={!canEdit || !text.trim() || geminiBusy || !geminiKey}
           title={geminiKey ? "" : "先在上方 Gemini 設定貼上金鑰"}
           onClick={() => void handleGeminiParse()}>
-          {geminiBusy ? "Gemini 解析中…" : "✨ 用 Gemini 解析"}
+          {geminiBusy ? `Gemini 解析中…（已等待 ${geminiElapsed} 秒）` : "✨ 用 Gemini 解析"}
         </button>
         {!geminiKey && <span className="small muted">（先在上方設定金鑰）</span>}
       </p>
@@ -1502,7 +1531,7 @@ export default function ManualImport({
               <button className="text-btn" disabled={!canEdit || geminiBusy || !geminiKey}
                 title={geminiKey ? "" : "先在上方 Gemini 設定貼上金鑰"}
                 onClick={() => void handleGeminiParseBatchArticle(i)}>
-                {geminiBusy ? "Gemini 解析中…" : "✨ 用 Gemini 解析此篇"}
+                {geminiBusy ? `Gemini 解析中…（已等待 ${geminiElapsed} 秒）` : "✨ 用 Gemini 解析此篇"}
               </button>
               <button className="text-btn" onClick={() => setQueue(queue.filter((_, j) => j !== i))}>移除</button>
             </p>
