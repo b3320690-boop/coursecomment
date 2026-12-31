@@ -180,7 +180,8 @@ class GeminiTimeoutError extends Error {
 }
 
 async function callGemini(model: string, key: string, body: unknown): Promise<{
-  candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
+  candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string;
+    urlContextMetadata?: { urlMetadata?: { retrievedUrl?: string; urlRetrievalStatus?: string }[] } }[];
   promptFeedback?: { blockReason?: string };
 }> {
   let res: Response;
@@ -206,7 +207,8 @@ async function callGemini(model: string, key: string, body: unknown): Promise<{
     clearTimeout(timer);
   }
   const data = await res.json().catch(() => null) as (GeminiErrorData & {
-    candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
+    candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string;
+      urlContextMetadata?: { urlMetadata?: { retrievedUrl?: string; urlRetrievalStatus?: string }[] } }[];
     promptFeedback?: { blockReason?: string };
   }) | null;
   if (!res.ok) {
@@ -311,6 +313,13 @@ export async function parseWithGemini(
       ...(withThinking ? { thinkingConfig: thinkingConfig(m) } : {}),
     },
   }), opts);
+  return candidatesFromGeminiData(data);
+}
+
+function candidatesFromGeminiData(data: {
+  candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
+  promptFeedback?: { blockReason?: string };
+}): ImportCandidate[] {
   if (data?.promptFeedback?.blockReason) {
     throw new Error(`Gemini 擋下了這篇文章（內容政策：${data.promptFeedback.blockReason}），請改用規則解析或手動新增。`);
   }
@@ -320,9 +329,50 @@ export async function parseWithGemini(
     throw new Error(`Gemini 沒有回傳結果${reason ? `（finishReason: ${reason}）` : ""}，請再試一次（文章與草稿都還在）。`);
   }
   let parsed: { courses?: GeminiCourse[] };
-  try { parsed = JSON.parse(text) as { courses?: GeminiCourse[] }; }
+  try {
+    const jsonText = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+    const start = jsonText.indexOf("{"), end = jsonText.lastIndexOf("}");
+    parsed = JSON.parse(start >= 0 && end > start ? jsonText.slice(start, end + 1) : jsonText) as { courses?: GeminiCourse[] };
+  }
   catch { throw new Error(`Gemini 回傳格式無法讀取，請再試一次。回傳開頭：${text.slice(0, 120)}`); }
   const candidates = geminiCoursesToCandidates(Array.isArray(parsed.courses) ? parsed.courses : []);
   if (!candidates.length) throw new Error("Gemini 沒有解析出課程，請確認文章內容，或改用規則解析／手動新增。");
   return candidates;
+}
+
+/**
+ * 用 Gemini URL context 直接讀連結內容並解析（管理員手動貼的單篇連結）。
+ * Google 端抓取，繞過瀏覽器 CORS；抓取失敗會看 urlContextMetadata 明確報錯。
+ * 工具與 responseSchema 不能併用，改在 prompt 要求只輸出 JSON 再容錯解析。
+ */
+export async function parseUrlWithGemini(
+  url: string, apiKey: string, opts: GeminiOptions = {},
+): Promise<ImportCandidate[]> {
+  const key = apiKey.trim();
+  if (!key) throw new Error("尚未設定 Gemini 金鑰，請先在上方 Gemini 設定貼上金鑰。");
+  const { data } = await callGeminiWithFallback(key, (m, withThinking) => ({
+    contents: [{ role: "user", parts: [{ text:
+      `${PROMPT}\n\n請讀取這個網址的文章內容並擷取課程：${url}\n` +
+      `只輸出 JSON，格式 {"courses":[{"courseName":"","teacher":"","sweet":null,"cool":null,"content":null,"push":null,"grade":null,"semester":null,"text":""}]}，不要加任何說明文字。` +
+      `若讀不到文章內容，只輸出 {"courses":[]}。` }] }],
+    tools: [{ urlContext: {} }],
+    generationConfig: {
+      temperature: 0,
+      maxOutputTokens: 32768,
+      ...(withThinking ? { thinkingConfig: thinkingConfig(m) } : {}),
+    },
+  }), opts);
+  const meta = data?.candidates?.[0]?.urlContextMetadata?.urlMetadata ?? [];
+  const failed = meta.filter((x) => x.urlRetrievalStatus && x.urlRetrievalStatus !== "URL_RETRIEVAL_STATUS_SUCCESS");
+  if (meta.length && failed.length === meta.length) {
+    throw new Error(`Gemini 讀不到這個連結（${failed[0].urlRetrievalStatus}），可能需登入或被擋。請改貼文章全文匯入。`);
+  }
+  try {
+    return candidatesFromGeminiData(data);
+  } catch (e) {
+    if (e instanceof Error && /沒有解析出課程/.test(e.message)) {
+      throw new Error("Gemini 讀不到這篇文章的課程內容（可能需登入、被擋或不是心得文）。請改貼文章全文匯入。");
+    }
+    throw e;
+  }
 }

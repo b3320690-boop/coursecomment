@@ -18,8 +18,9 @@ import { loadPrivateNotes, savePrivateNotes, updatePrivateNote, deletePrivateNot
 import { findMatchingNotes, syncPatch, resolveEditedStatus } from "@/lib/importSync";
 import {
   loadGeminiKey, saveGeminiKey, clearGeminiKey, maskGeminiKey, parseWithGemini, testGeminiKey,
-  GEMINI_MODELS, loadGeminiModel, saveGeminiModel, type GeminiModel,
+  GEMINI_MODELS, loadGeminiModel, saveGeminiModel, type GeminiModel, parseUrlWithGemini,
 } from "@/lib/geminiParse";
+import { extractDcardUrls, fetchArticleText } from "@/lib/linkImport";
 import type { PrivateNote } from "@/lib/types";
 
 interface Draft extends ImportCandidate {
@@ -685,6 +686,10 @@ export default function ManualImport({
   const [queue, setQueue] = useState<BatchArticle[]>([]);
   const [batchDrafts, setBatchDrafts] = useState<BatchDraft[]>([]);
   const [batchMessage, setBatchMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  // 貼連結匯入（新增入口，既有貼全文/批次/Gemini/手動新增都保留）
+  const [linkText, setLinkText] = useState("");
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkStatuses, setLinkStatuses] = useState<{ url: string; status: string; ok?: boolean }[]>([]);
   const [expandedBatch, setExpandedBatch] = useState<number[]>([]);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const batchTextRef = useRef<HTMLTextAreaElement>(null);
@@ -1138,6 +1143,87 @@ export default function ManualImport({
     }
   }
 
+
+  /** 貼連結自動匯入：逐篇抓文字→Gemini 解析→對應；信心高直接儲存，需確認保留預覽。 */
+  async function handleLinkImport() {
+    const urls = extractDcardUrls(linkText);
+    if (!urls.length) {
+      setBatchMessage({ ok: false, text: "沒有找到 Dcard 連結，請一行貼一個文章連結。" });
+      return;
+    }
+    if (!geminiKey) {
+      setBatchMessage({ ok: false, text: "貼連結匯入需要 Gemini 解析，請先在上方 Gemini 設定貼上金鑰。" });
+      return;
+    }
+    setLinkBusy(true);
+    setLinkStatuses(urls.map((url) => ({ url, status: "等待中…" })));
+    const setStatus = (i: number, status: string, ok?: boolean) =>
+      setLinkStatuses((prev) => prev.map((x, j) => (j === i ? { ...x, status, ok } : x)));
+    const seen = new Set(existingKeys);
+    const reviewArticles: BatchArticle[] = [];
+    const reviewDrafts: BatchDraft[] = [];
+    let savedTotal = 0, reviewTotal = 0;
+    for (let i = 0; i < urls.length; i++) {
+      const url = urls[i];
+      const dup = duplicateLinkInfo(url);
+      try {
+        setStatus(i, `抓取文章中…${dup ? `（⚠ 已匯入過 ${dup.count} 筆）` : ""}`);
+        let articleText = "";
+        let candidates: ImportCandidate[];
+        try {
+          articleText = await fetchArticleText(url);
+          setStatus(i, "已抓到文章，Gemini 解析中…");
+          candidates = await parseWithGemini(articleText, geminiKey, { model: geminiModel,
+            onProgress: (t) => setStatus(i, t) });
+        } catch {
+          setStatus(i, "代理抓不到，改用 Gemini 直接讀連結…");
+          candidates = await parseUrlWithGemini(url, geminiKey, { model: geminiModel,
+            onProgress: (t) => setStatus(i, t) });
+        }
+        const drafts = await candidatesToDrafts(candidates);
+        const auto: Draft[] = [];
+        const review: Draft[] = [];
+        for (const d of drafts) {
+          const key = externalScoreKey({ courseId: d.courseId, courseName: d.courseName, teacher: d.teacher,
+            sourceUrl: url, fingerprint: contentFingerprint(d) });
+          const duplicate = seen.has(key);
+          seen.add(key);
+          const high = !!d.courseId && d.confidence >= 0.8 && !duplicate && !(d.unresolvedScores?.length);
+          (high ? auto : review).push(d);
+          if (!high) {
+            reviewDrafts.push({ ...d, articleIndex: -1, sourceUrl: url, sourceLabel: "Dcard",
+              semesterFallback: "", duplicate, include: !duplicate && !(d.unresolvedScores?.length) });
+          }
+        }
+        let savedHere = 0;
+        if (auto.length) {
+          setStatus(i, `自動儲存 ${auto.length} 門中…`);
+          const r = await saveEntries(auto.map((draft) => ({ draft, sourceUrl: url, sourceLabel: "Dcard", semester: "" })));
+          savedHere = auto.length;
+          savedTotal += savedHere;
+          if (r.anyError) throw new Error(r.summary);
+        }
+        if (review.length) {
+          const ai = queue.length + reviewArticles.length;
+          reviewArticles.push({ text: articleText || url, sourceUrl: url, sourceLabel: "Dcard", semester: "" });
+          for (const rd of reviewDrafts) if (rd.articleIndex === -1 && rd.sourceUrl === url) rd.articleIndex = ai;
+          reviewTotal += review.length;
+        }
+        setStatus(i, `✅ 已儲存 ${savedHere} 門${review.length ? `、需確認 ${review.length} 門（在下方預覽）` : ""}`, true);
+      } catch (e) {
+        setStatus(i, `❌ ${e instanceof Error ? e.message : "匯入失敗"}`, false);
+      }
+    }
+    if (reviewArticles.length) {
+      setQueue((q) => [...q, ...reviewArticles]);
+      setBatchDrafts((prev) => [...prev, ...reviewDrafts.filter((d) => d.articleIndex >= 0)]);
+    }
+    setLinkBusy(false);
+    setBatchMessage({ ok: reviewTotal === 0,
+      text: `貼連結匯入完成：自動儲存 ${savedTotal} 門、需確認 ${reviewTotal} 門。${reviewTotal ? "需確認的在下方預覽，選好對應後按「一鍵儲存全部」。" : ""}` });
+    await reload();
+  }
+
   async function handleSaveBatch(force = false) {
     const unmatchedIncluded = batchDrafts.filter((d) => d.include && !d.courseId && !d.unresolvedScores?.length);
     if (!force && unmatchedIncluded.length) {
@@ -1490,6 +1576,27 @@ export default function ManualImport({
         連續貼多篇文章一次處理：貼一篇按「加入佇列」再貼下一篇，或一次貼多篇用單獨一行 === 分隔，
         也可以拖放／選取多個 .txt 檔。文章含 Dcard 連結會自動當來源。不同文章評同一門課兩筆都保留，只有同來源重複才跳過。
       </p>
+      <div className="card">
+        <b className="small">🔗 貼連結自動匯入（新增）</b>
+        <p className="small muted">
+          一行貼一個 Dcard 文章連結，系統自動抓文章、Gemini 解析、對應課程，
+          信心高的直接儲存，不確定的留在下方預覽讓你確認。抓不到會明確提示改貼全文。
+          原本貼全文、批次、Gemini 解析、手動新增都保留不變。
+        </p>
+        <textarea rows={4} value={linkText} onChange={(e) => setLinkText(e.target.value)}
+          placeholder={"https://www.dcard.tw/f/nsysu/p/…\nhttps://www.dcard.tw/f/nsysu/p/…"} />
+        <div className="row gap wrap" style={{ marginTop: 8 }}>
+          <button className="btn" disabled={!canEdit || linkBusy || !linkText.trim()}
+            onClick={() => void handleLinkImport()}>
+            {linkBusy ? "匯入中…" : "貼連結自動匯入"}
+          </button>
+        </div>
+        {linkStatuses.map((x, i) => (
+          <p key={i} className="small" style={{ color: x.ok === false ? "#c92a2a" : x.ok ? "#2b8a3e" : undefined, fontWeight: 600 }}>
+            {x.url} — {x.status}
+          </p>
+        ))}
+      </div>
       <div onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => { e.preventDefault(); void handleFiles(e.dataTransfer.files); }}>
         <label>批次文章（可拖放 .txt 檔到這裡）</label>
