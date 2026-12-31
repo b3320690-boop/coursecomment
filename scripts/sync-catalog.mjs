@@ -10,7 +10,7 @@
  * 供評價分數對應；即時人數只有目前學期，歷史學期不帶）。
  * sections.json 保留為目前學期的同一份內容（課程頁加入排課用）。
  * 所有開過的課都能搜尋/對應/評分，不只限目前學期。
- * 即時人數（capacity/enrolled/remaining）與教室只用目前學期資料；
+ * 即時人數（capacity/registered/enrolled/remaining）與教室只用目前學期資料；
  * 目前學期沒開的課不帶這些欄位，前端不會顯示錯誤的即時資訊。
  * 抓取失敗 fallback：歷史學期失敗只跳過該學期；semesters.json 失敗
  * 退回只抓 current；current 失敗才整體失敗（保留舊目錄不覆寫）。
@@ -194,7 +194,7 @@ async function main() {
   // 跨系併班/全英班等同一堂實體課會在 API 重複列出（同課號/老師/時間/教室），
   // 合併成一個班別並收集所有開課單位，避免排課清單重複、學分重複計算；
   // 即時人數只有目前學期（同一堂課取選上最多一筆，不加總），
-  // 歷史學期不帶 capacity/enrolled/remaining，前端顯示「—」。
+  // 歷史學期不帶 capacity/registered/enrolled/remaining，前端顯示「—」。
   // 班別 id 不含學期：同一班別在學期由目前變歷史後 id 不變，已存排課選擇不失效；
   // 已選依學期分開保存，跨學期同 id 不會混。
   const teacherOf = (r) => [...new Set((r.teacher ?? "").split(/[,、]/).map((t) => t.trim()).filter(Boolean))].sort().join("、");
@@ -228,6 +228,7 @@ async function main() {
           room: c.room || null,
           schedule,
           capacity: isCurrent ? (c.capacity ?? null) : null,
+          registered: isCurrent ? (c.registered ?? null) : null,
           enrolled: isCurrent ? (c.enrolled ?? null) : null,
           remaining: isCurrent ? (c.remaining ?? null) : null,
           english: c.english ?? null,
@@ -240,6 +241,7 @@ async function main() {
       sec.compulsoryValues.add(c.compulsory ?? null);
       if (isCurrent && (Number(c.enrolled) || 0) > (Number(sec.enrolled) || 0)) {
         sec.capacity = c.capacity ?? sec.capacity;
+        sec.registered = Math.max(sec.registered ?? 0, c.registered ?? 0) || sec.registered;
         sec.enrolled = c.enrolled ?? sec.enrolled;
         sec.remaining = c.remaining ?? sec.remaining;
       }
@@ -258,7 +260,7 @@ async function main() {
         compulsory: s.compulsoryValues.has(true) ? true : (s.compulsoryValues.has(false) ? false : null),
         compulsoryMixed: s.compulsoryValues.has(true) && s.compulsoryValues.has(false) ? true : undefined,
         room: s.room, schedule: s.schedule,
-        capacity: s.capacity, enrolled: s.enrolled, remaining: s.remaining,
+        capacity: s.capacity, registered: s.registered, enrolled: s.enrolled, remaining: s.remaining,
         english: s.english || undefined, tags: s.tags,
       };
       for (const k of Object.keys(out)) {

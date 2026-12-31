@@ -173,7 +173,7 @@ function sampleSections(): SectionsData {
       id: `sample-sec-${c.id}`, courseId: c.id, courseNo: c.courseNo, nameZh: c.nameZh,
       teacher: c.teacher, dept: c.dept, credit: c.credit, compulsory: c.compulsory,
       room: "範例教室", schedule: schedules[i % schedules.length],
-      capacity: 50, enrolled: 20, remaining: 30, english: c.english, tags: c.tags,
+      capacity: 50, registered: 40, enrolled: 20, remaining: 30, english: c.english, tags: c.tags,
     })),
   };
 }
@@ -245,4 +245,69 @@ export function sectionColor(courseId: string): string {
   let h = 0;
   for (const ch of courseId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return PALETTE[h % PALETTE.length];
+}
+
+/**
+ * 估計選上率（%）：限修 ÷ 點選人數，上限 100。
+ * 點選人數未公布（0 或缺）時以選上人數計；兩者都沒有時回 100（尚無人競爭）。
+ * 無限修資料（歷史學期）回 null，不顯示。
+ */
+export function enrollmentChance(s: CourseSection): number | null {
+  const cap = s.capacity;
+  if (cap == null || cap <= 0) return null;
+  const demand = Math.max(s.registered ?? 0, s.enrolled ?? 0);
+  if (demand <= cap) return 100;
+  return Math.round((cap / demand) * 100);
+}
+
+/** 自訂色盤（背景＋邊框）；存裝置 localStorage，依課程 id。 */
+export const COLOR_CHOICES = [
+  { name: "粉紅", bg: "#ffe3ec", border: "#c2255c" },
+  { name: "藍", bg: "#dbeafe", border: "#2563eb" },
+  { name: "綠", bg: "#dcfce7", border: "#16a34a" },
+  { name: "黃", bg: "#fef9c3", border: "#ca8a04" },
+  { name: "紫", bg: "#f3e8ff", border: "#9333ea" },
+  { name: "橘", bg: "#ffedd5", border: "#ea580c" },
+  { name: "青", bg: "#ccfbf1", border: "#0d9488" },
+  { name: "灰", bg: "#e5e7eb", border: "#4b5563" },
+] as const;
+export type ColorChoice = (typeof COLOR_CHOICES)[number];
+
+const COLOR_LS_KEY = "hkt-schedule-colors-v1";
+const COLOR_EVENT = "hkt-schedule-colors-changed";
+
+function readColors(): Record<string, string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(COLOR_LS_KEY) ?? "{}") as unknown;
+    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      if (typeof val === "string" && COLOR_CHOICES.some((c) => c.name === val)) out[k] = val;
+    }
+    return out;
+  } catch { return {}; }
+}
+
+/** 課程自訂顏色（courseId -> 色名）；未設定回 undefined 用預設配色。 */
+export function useCourseColors(): [Record<string, string>, (courseId: string, name: string | null) => void] {
+  const [colors, setColors] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const sync = () => setColors(readColors());
+    sync();
+    window.addEventListener(COLOR_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => { window.removeEventListener(COLOR_EVENT, sync); window.removeEventListener("storage", sync); };
+  }, []);
+  const update = useCallback((courseId: string, name: string | null) => {
+    const next = readColors();
+    if (name) next[courseId] = name; else delete next[courseId];
+    try { localStorage.setItem(COLOR_LS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+    setColors(next);
+    window.dispatchEvent(new CustomEvent(COLOR_EVENT));
+  }, []);
+  return [colors, update];
+}
+
+export function colorChoiceOf(colors: Record<string, string>, courseId: string): ColorChoice | null {
+  return COLOR_CHOICES.find((c) => c.name === colors[courseId]) ?? null;
 }

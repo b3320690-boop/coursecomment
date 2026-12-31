@@ -156,3 +156,15 @@ summary { font-weight: 700; cursor: pointer; }
 .drawer-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; position: sticky; top: -16px; background: #fafafa; padding: 16px 0 8px; margin-top: -16px; z-index: 1; }
 .drawer-close { background: #fff; border: 1.5px solid #dee2e6; border-radius: 999px; width: 44px; height: 44px; font-size: 18px; font-weight: 800; color: #c2255c; cursor: pointer; flex-shrink: 0; }
 .drawer-close:hover { background: #fff0f6; border-color: #c2255c; }
+
+/* ===== 排課空格篩選／選上率／精確篩選／自訂顏色 ===== */
+.tt-cell-click { cursor: pointer; user-select: none; -webkit-user-select: none; }
+.tt-cell-click:hover { background: #fff0f6; }
+.tt-cell-click:focus-visible { outline: 2px solid #c2255c; outline-offset: -2px; }
+.tt-cell.slot-active { background: #ffd6e7; box-shadow: inset 0 0 0 2px #c2255c; }
+.slot-filter-note { color: #c2255c; font-weight: 700; }
+.chance-badge { display: inline-block; margin-left: 8px; padding: 0 8px; border: 1.5px solid; border-radius: 999px; font-weight: 800; font-size: 12px; background: #fff; }
+.precise-filters { margin-top: 10px; border: 1px solid #e9ecef; border-radius: 12px; padding: 8px 12px; background: #fff; }
+.precise-filters summary { cursor: pointer; font-weight: 800; color: #c2255c; }
+.color-swatch { width: 26px; height: 26px; border-radius: 50%; border: 2px solid; cursor: pointer; padding: 0; }
+.color-swatch.active { outline: 3px solid #212529; outline-offset: 1px; }

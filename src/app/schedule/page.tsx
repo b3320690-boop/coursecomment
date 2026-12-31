@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useAppData } from "@/lib/store";
 import { aggregateByCourse, EMPTY_AGGREGATE, fmt } from "@/lib/aggregate";
@@ -9,8 +9,9 @@ import { CourseReviewsDrawer } from "@/components/course-reviews-drawer";
 import { useInviteNotes } from "@/components/invite";
 import type { CourseSection } from "@/lib/types";
 import {
-  DAYS, PERIODS, PERIOD_INDEX, addSectionWithConfirm, conflictsWith, scheduleLabel,
-  sectionColor, sectionSlots, semesterLabel, useSections, useSelectedSectionIds,
+  COLOR_CHOICES, DAYS, PERIODS, PERIOD_INDEX, addSectionWithConfirm, colorChoiceOf,
+  conflictsWith, enrollmentChance, scheduleLabel, sectionColor, sectionSlots,
+  semesterLabel, useCourseColors, useSections, useSelectedSectionIds,
 } from "@/lib/schedule";
 
 const PAGE = 50;
@@ -77,6 +78,7 @@ export default function SchedulePage() {
     setSemester(sem);
     setFocusedId(null);
     setDrawerId(null);
+    setSlotFilter(new Set());
     setShown(PAGE);
     try { localStorage.setItem(SEM_LS_KEY, sem); } catch { /* ignore */ }
   };
@@ -93,6 +95,21 @@ export default function SchedulePage() {
   const [minPush, setMinPush] = useState("");
   const [sort, setSort] = useState("push");
   const [noConflictOnly, setNoConflictOnly] = useState(false);
+  // 點課表空格篩選：選取的時段集合（"三3"），清單只顯示任一時段落在其中的課程。
+  const [slotFilter, setSlotFilter] = useState<Set<string>>(new Set());
+  const dragMode = useRef<"add" | "remove" | null>(null);
+  const lastPointerType = useRef<string>("");
+  useEffect(() => {
+    const end = () => { dragMode.current = null; };
+    window.addEventListener("pointerup", end);
+    return () => window.removeEventListener("pointerup", end);
+  }, []);
+  // 精確篩選（包含/不包含）
+  const [excludeDept, setExcludeDept] = useState("");
+  const [englishFilter, setEnglishFilter] = useState("");
+  const [tagFilter, setTagFilter] = useState("");
+  const [excludeKw, setExcludeKw] = useState("");
+  const [colors, setCourseColor] = useCourseColors();
   const [seatsOnly, setSeatsOnly] = useState(false);
   const [shown, setShown] = useState(PAGE);
 
@@ -129,6 +146,10 @@ export default function SchedulePage() {
     () => [...new Set(sections.flatMap((s) => s.depts ?? [s.dept]))].filter(Boolean).sort((a, b) => a.localeCompare(b, "zh-Hant")),
     [sections],
   );
+  const tagOptions = useMemo(
+    () => [...new Set(sections.flatMap((s) => s.tags ?? []))].filter(Boolean).sort((a, b) => a.localeCompare(b, "zh-Hant")),
+    [sections],
+  );
   const creditOptions = useMemo(
     () => [...new Set(sections.map((s) => s.credit).filter((v): v is number => v != null))].sort((a, b) => a - b),
     [sections],
@@ -136,6 +157,7 @@ export default function SchedulePage() {
 
   const filtered = useMemo(() => {
     const kw = q.trim().toLowerCase();
+    const exKw = excludeKw.trim().toLowerCase();
     const min = minPush ? Number(minPush) : null;
     const list = sections.filter((s) => {
       if (kw && !(s.nameZh + s.teacher + s.courseNo + (s.depts ?? [s.dept]).join("") + (s.tags ?? []).join("")).toLowerCase().includes(kw)) return false;
@@ -149,18 +171,65 @@ export default function SchedulePage() {
       if (min != null && (aggOf(s).push == null || aggOf(s).push! < min)) return false;
       if (isCurrent && seatsOnly && (s.remaining ?? 0) <= 0) return false;
       if (noConflictOnly && !selectedSet.has(s.id) && conflictsWith(s, selected).length) return false;
+      if (slotFilter.size && !sectionSlots(s).some((x) => slotFilter.has(`${x.day}${x.period}`))) return false;
+      if (excludeDept && (s.depts ?? [s.dept]).includes(excludeDept)) return false;
+      if (englishFilter === "english" && !s.english) return false;
+      if (englishFilter === "nonEnglish" && s.english) return false;
+      if (tagFilter && !(s.tags ?? []).includes(tagFilter)) return false;
+      if (exKw && (s.nameZh + s.teacher + s.courseNo + (s.room ?? "") + (s.depts ?? [s.dept]).join("")).toLowerCase().includes(exKw)) return false;
       return true;
     });
     const byName = (a: CourseSection, b: CourseSection) => a.nameZh.localeCompare(b.nameZh, "zh-Hant");
     if (sort === "push") list.sort((a, b) => (aggOf(b).push ?? -1) - (aggOf(a).push ?? -1) || aggOf(b).count - aggOf(a).count || byName(a, b));
+    else if (sort === "chance") list.sort((a, b) => (enrollmentChance(b) ?? -1) - (enrollmentChance(a) ?? -1) || byName(a, b));
     else if (sort === "remaining") list.sort((a, b) => (b.remaining ?? -1) - (a.remaining ?? -1) || byName(a, b));
     else if (sort === "credit") list.sort((a, b) => (b.credit ?? 0) - (a.credit ?? 0) || byName(a, b));
     else list.sort(byName);
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sections, q, dept, compulsory, credit, day, period, minPush, sort, noConflictOnly, seatsOnly, isCurrent, selected, selectedSet, byCourse]);
+  }, [sections, q, dept, compulsory, credit, day, period, minPush, sort, noConflictOnly, seatsOnly, isCurrent, selected, selectedSet, byCourse, slotFilter, excludeDept, englishFilter, tagFilter, excludeKw]);
 
   const resetShown = () => setShown(PAGE);
+  const applySlot = (key: string, mode: "add" | "remove") => {
+    setSlotFilter((prev) => {
+      if (mode === "add" ? prev.has(key) : !prev.has(key)) return prev;
+      const next = new Set(prev);
+      if (mode === "add") next.add(key); else next.delete(key);
+      return next;
+    });
+    resetShown();
+  };
+  const slotLabel = [...slotFilter]
+    .sort((a, b) => DAYS.indexOf(a[0] as typeof DAYS[number]) - DAYS.indexOf(b[0] as typeof DAYS[number])
+      || (PERIOD_INDEX.get(a.slice(1)) ?? 0) - (PERIOD_INDEX.get(b.slice(1)) ?? 0))
+    .map((k) => `週${k[0]}第${k.slice(1)}節`).join("、");
+  const preciseCount = [excludeDept, englishFilter, tagFilter, excludeKw.trim()].filter(Boolean).length;
+  const clearPrecise = () => { setExcludeDept(""); setEnglishFilter(""); setTagFilter(""); setExcludeKw(""); resetShown(); };
+  const chanceBadge = (s: CourseSection) => {
+    if (!isCurrent) return null;
+    const chance = enrollmentChance(s);
+    if (chance == null) return null;
+    const color = chance >= 80 ? "#2b8a3e" : chance >= 50 ? "#e8590c" : "#c92a2a";
+    return (
+      <span className="chance-badge" style={{ color, borderColor: color }}
+        title="估計選上率＝限修÷點選人數（上限 100%）；點選人數未公布時以選上人數計">
+        選上率 {chance}%
+      </span>
+    );
+  };
+  const colorSwatches = (s: CourseSection) => (
+    <span className="row gap wrap" style={{ alignItems: "center" }}>
+      <span className="muted small">顏色</span>
+      {COLOR_CHOICES.map((c) => (
+        <button key={c.name} type="button" className={`color-swatch${colors[s.courseId] === c.name ? " active" : ""}`}
+          style={{ background: c.bg, borderColor: c.border }} title={c.name} aria-label={`把 ${s.nameZh} 改成${c.name}色`}
+          onClick={() => setCourseColor(s.courseId, colors[s.courseId] === c.name ? null : c.name)} />
+      ))}
+      {colors[s.courseId] && (
+        <button type="button" className="text-btn" onClick={() => setCourseColor(s.courseId, null)}>恢復預設</button>
+      )}
+    </span>
+  );
   const toggle = (s: CourseSection) => {
     if (selectedSet.has(s.id)) {
       setSelectedIds(selectedIds.filter((id) => id !== s.id));
@@ -208,15 +277,17 @@ export default function SchedulePage() {
       const w = colW / b.lanes - 6;
       const y = top + rowH * b.start + 3;
       const h = rowH * (b.end - b.start + 1) - 6;
-      ctx.fillStyle = sectionColor(b.section.courseId);
+      const custom = colorChoiceOf(colors, b.section.courseId);
+      ctx.fillStyle = custom?.bg ?? sectionColor(b.section.courseId);
       ctx.beginPath(); ctx.roundRect(x, y, w, h, 10); ctx.fill();
-      ctx.strokeStyle = "#c2255c"; ctx.stroke();
+      ctx.strokeStyle = custom?.border ?? "#c2255c"; ctx.stroke();
       ctx.fillStyle = "#212529"; ctx.font = "bold 20px sans-serif";
       const name = b.section.nameZh.length > 12 ? `${b.section.nameZh.slice(0, 12)}…` : b.section.nameZh;
       ctx.fillText(name, x + 10, y + 28, w - 16);
       ctx.font = "17px sans-serif"; ctx.fillStyle = "#495057";
       const push = aggOf(b.section).push;
-      ctx.fillText(`${b.section.room ?? ""}${push != null ? `・推 ${push.toFixed(1)}` : ""}`, x + 10, y + 54, w - 16);
+      const chance = isCurrent ? enrollmentChance(b.section) : null;
+      ctx.fillText(`${b.section.room ?? ""}${push != null ? `・推 ${push.toFixed(1)}` : ""}${chance != null ? `・選上率 ${chance}%` : ""}`, x + 10, y + 54, w - 16);
     }
     const a = document.createElement("a");
     a.href = canvas.toDataURL("image/png");
@@ -240,7 +311,7 @@ export default function SchedulePage() {
           ))}
         </select>
         <p className="muted small schedule-note">
-          勾選加入左邊課表；點推分可直接看課程評論，不用離開排課頁。推分與甜涼料是該課程（同課不同班別合併）的合併平均。
+          勾選加入左邊課表；點課表空格（可拖曳多選）篩選該時段課程；點推分可直接看課程評論，不用離開排課頁。選上率＝限修÷點選人數（上限 100%，點選未公布時以選上人數計），僅目前學期顯示。推分與甜涼料是該課程（同課不同班別合併）的合併平均。
           已選依學期分開存在這台裝置，刷新保留。實際選課以學校系統為準。
           {!isCurrent && semester && "歷史學期沒有即時選課人數，顯示「—」。"}
           {secData?.source === "sample" && !secLoading && <span className="demo-tag">範例班別（尚未同步真實目錄）</span>}
@@ -273,6 +344,15 @@ export default function SchedulePage() {
           {!weekend && weekendSelected > 0 && (
             <p className="small" style={{ color: "#e8590c" }}>有 {weekendSelected} 門已選課程在週末，勾選「顯示週末」查看。</p>
           )}
+          {slotFilter.size > 0 ? (
+            <p className="small slot-filter-note">
+              🔎 時段篩選：{slotLabel}（清單只顯示這些時段有課的班別）
+              <button type="button" className="text-btn" style={{ marginLeft: 8 }}
+                onClick={() => { setSlotFilter(new Set()); resetShown(); }}>清除時段篩選</button>
+            </p>
+          ) : (
+            <p className="muted small">提示：點課表空格篩選該時段課程，拖曳可多選，再點一次取消。</p>
+          )}
           <div className="timetable-scroll">
             <div className="timetable" style={{ gridTemplateColumns: `52px repeat(${days.length}, minmax(104px, 1fr))` }}>
               <div className="tt-head" />
@@ -282,25 +362,55 @@ export default function SchedulePage() {
                   <b>{p.code}</b><span>{p.start}</span><span>{p.end}</span>
                 </div>
               ))}
-              {days.map((d, di) => PERIODS.map((p, pi) => (
-                <div key={`${d}${p.code}`} className="tt-cell" style={{ gridColumn: di + 2, gridRow: pi + 2 }} />
-              )))}
+              {days.map((d, di) => PERIODS.map((p, pi) => {
+                const key = `${d}${p.code}`;
+                const active = slotFilter.has(key);
+                return (
+                  <div key={key} role="button" tabIndex={0} aria-pressed={active}
+                    aria-label={`篩選週${d}第${p.code}節課程`}
+                    title={`點選篩選週${d}第${p.code}節（${p.start}）課程`}
+                    className={`tt-cell tt-cell-click${active ? " slot-active" : ""}`}
+                    style={{ gridColumn: di + 2, gridRow: pi + 2 }}
+                    onPointerDown={(e) => {
+                      lastPointerType.current = e.pointerType;
+                      if (e.pointerType === "touch") return; // 手機用點選切換，不拖曳以免擋捲動
+                      e.preventDefault();
+                      dragMode.current = active ? "remove" : "add";
+                      applySlot(key, dragMode.current);
+                    }}
+                    onPointerEnter={(e) => {
+                      if (dragMode.current && e.buttons > 0) applySlot(key, dragMode.current);
+                    }}
+                    onPointerUp={() => { dragMode.current = null; }}
+                    onClick={() => {
+                      // 滑鼠/觸控筆已在 pointerdown 處理（支援拖曳）；觸控點選在此切換
+                      if (lastPointerType.current !== "touch") return;
+                      applySlot(key, active ? "remove" : "add");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); applySlot(key, active ? "remove" : "add"); }
+                    }} />
+                );
+              }))}
               {blocks.map((b, i) => {
                 const a = aggOf(b.section);
+                const custom = colorChoiceOf(colors, b.section.courseId);
+                const chance = isCurrent ? enrollmentChance(b.section) : null;
                 return (
                   <button key={`${b.section.id}-${b.day}-${b.start}-${i}`} type="button"
                     className={`tt-block${focusedId === b.section.id ? " focused" : ""}`}
                     style={{
                       gridColumn: days.indexOf(b.day as typeof days[number]) + 2,
                       gridRow: `${b.start + 2} / ${b.end + 3}`,
-                      background: sectionColor(b.section.courseId),
+                      background: custom?.bg ?? sectionColor(b.section.courseId),
+                      borderColor: custom?.border ?? "#c2255c",
                       marginLeft: `calc(${(100 / b.lanes) * b.lane}% + 2px)`,
                       width: `calc(${100 / b.lanes}% - 4px)`,
                     }}
                     onClick={() => { setFocusedId(b.section.id); setDrawerId(b.section.id); }}
                     title={`${b.section.nameZh}・${scheduleLabel(b.section)}（點看評論）`}>
                     <span className="tt-block-name">{b.section.nameZh}</span>
-                    <span className="tt-block-meta">{b.section.room ?? ""}{a.push != null ? `・推 ${a.push.toFixed(1)} 💬` : "・看評論 💬"}</span>
+                    <span className="tt-block-meta">{b.section.room ?? ""}{a.push != null ? `・推 ${a.push.toFixed(1)} 💬` : "・看評論 💬"}{chance != null ? `・選上率 ${chance}%` : ""}</span>
                   </button>
                 );
               })}
@@ -312,6 +422,7 @@ export default function SchedulePage() {
               <b>{focused.nameZh}</b>
               <span className="muted">・{focused.teacher}・{focused.courseNo}・{scheduleLabel(focused)}
                 {focused.room ? `・${focused.room}` : ""}・{focused.credit ?? "—"} 學分</span>
+              <div style={{ marginTop: 8 }}>{colorSwatches(focused)}</div>
               <div className="row gap wrap" style={{ marginTop: 8 }}>
                 <a className="btn secondary" href={`/courses/${encodeURIComponent(focused.courseId)}/`}>看課程頁</a>
                 <button className="btn secondary" onClick={() => { toggle(focused); setFocusedId(null); }}>移除這門</button>
@@ -329,6 +440,7 @@ export default function SchedulePage() {
                       {aggOf(s).push != null ? `推 ${aggOf(s).push!.toFixed(1)}` : "看評論"} 💬
                     </button></span>
                   <button className="text-btn" style={{ color: "#c92a2a" }} onClick={() => toggle(s)}>移除</button>
+                  <span style={{ flexBasis: "100%" }}>{colorSwatches(s)}</span>
                 </p>
               ))}
             </details>
@@ -367,9 +479,33 @@ export default function SchedulePage() {
               <option value="push">依推分排序</option>
               <option value="name">依課名排序</option>
               <option value="remaining">依餘額排序</option>
+              {isCurrent && <option value="chance">依選上率排序</option>}
               <option value="credit">依學分排序</option>
             </select>
           </div>
+          <details className="precise-filters">
+            <summary>精確篩選（包含／不包含）{preciseCount > 0 ? `・已啟用 ${preciseCount} 項` : ""}</summary>
+            <div className="schedule-filters">
+              <select value={excludeDept} onChange={(e) => { setExcludeDept(e.target.value); resetShown(); }} aria-label="排除系所">
+                <option value="">不排除系所</option>
+                {deptOptions.map((d) => <option key={d} value={d}>排除：{d}</option>)}
+              </select>
+              <select value={englishFilter} onChange={(e) => { setEnglishFilter(e.target.value); resetShown(); }} aria-label="英語授課">
+                <option value="">英語授課不限</option>
+                <option value="english">只看英語授課</option>
+                <option value="nonEnglish">排除英語授課</option>
+              </select>
+              <select value={tagFilter} onChange={(e) => { setTagFilter(e.target.value); resetShown(); }} aria-label="學程標籤">
+                <option value="">全部學程標籤</option>
+                {tagOptions.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+              <input placeholder="排除關鍵字（課名、老師、教室…）" value={excludeKw}
+                onChange={(e) => { setExcludeKw(e.target.value); resetShown(); }} aria-label="排除關鍵字" />
+            </div>
+            {preciseCount > 0 && (
+              <button type="button" className="text-btn" style={{ marginTop: 6 }} onClick={clearPrecise}>清除精確篩選</button>
+            )}
+          </details>
           <div className="row gap wrap" style={{ margin: "8px 0" }}>
             <label className="row gap" style={{ margin: 0, fontWeight: 600 }}>
               <input type="checkbox" style={{ width: "auto" }} checked={noConflictOnly}
@@ -405,7 +541,11 @@ export default function SchedulePage() {
                     <div className="small">
                       <b>{scheduleLabel(s)}</b>{s.room ? `・${s.room}` : ""}
                       <span className="muted">・選上 {s.enrolled ?? "—"}/{s.capacity ?? "—"}・餘額 {s.remaining ?? "—"}</span>
+                      {chanceBadge(s)}
                     </div>
+                    {(s.tags?.length ?? 0) > 0 && (
+                      <div className="muted small">{s.tags!.join("、")}</div>
+                    )}
                     <div className="row wrap gap" style={{ marginTop: 4 }}>
                       <ScoreBadges a={a} />
                       <span className="muted small">{a.count ? `${a.count} 筆評價` : "尚無評價"}</span>

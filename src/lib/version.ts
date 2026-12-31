@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.4.2";
+export const APP_VERSION = "1.5.0";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,17 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.5.0",
+    date: "2026-12-31",
+    title: "排課新增空格篩選、選上率、精確篩選與自訂顏色",
+    items: [
+      "點課表空格就能篩選該時段的課程，拖曳可多選時段（手機點選切換），再點一次取消，也可一鍵清除。",
+      "目前學期班別顯示估計選上率（限修÷點選人數，上限 100%），課表色塊也看得到，並可依選上率排序。",
+      "新增精確篩選：排除系所、只看或排除英語授課、學程標籤、排除關鍵字，收合在篩選區下方不佔版面。",
+      "已選課程可自訂課表色塊顏色（在已選清單或點色塊後選色），存在裝置裡，匯出課表圖片同步套用。",
+    ],
+  },
   {
     version: "1.4.2",
     date: "2026-12-31",
