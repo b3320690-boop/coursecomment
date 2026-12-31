@@ -6,6 +6,7 @@ import { aggregateByCourse, EMPTY_AGGREGATE, hotScore } from "@/lib/aggregate";
 import { CourseCard } from "@/components/ui";
 import { BackButton } from "@/components/back";
 import { useInviteNotes } from "@/components/invite";
+import { DeptCombobox } from "@/components/dept-combobox";
 import { useSessionState } from "@/lib/navState";
 import type { ScoreKey } from "@/lib/types";
 import { SCORE_META } from "@/lib/types";
@@ -73,10 +74,9 @@ function AdvancedSearch() {
       <details className="filter-panel" open={filtersOpen}
         onToggle={(e) => setFiltersOpen((e.target as HTMLDetailsElement).open)}>
         <summary>篩選與排序</summary>
-        <label>系所／開課單位</label>
-        <select value={dept} onChange={(e) => setDept(e.target.value)}>
-          <option value="">全部</option>{depts.map((d) => <option key={d} value={d}>{d}</option>)}
-        </select>
+        <label>系所／開課單位（輸入篩選，例如打「化」）</label>
+        <DeptCombobox options={depts} value={dept} placeholder="全部系所（輸入篩選）"
+          ariaLabel="系所／開課單位" onChange={setDept} />
         <div className="grid2">
           <div><label>必修／選修</label>
             <select value={compulsory} onChange={(e) => setCompulsory(e.target.value)}>

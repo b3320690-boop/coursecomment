@@ -224,6 +224,12 @@ async function main() {
           deptsSet: new Set(),
           classTypesSet: new Set(),
           compulsoryValues: new Set(),
+          // 必修歸屬（哪個系所、哪個年級把這班別列必修）：
+          // API grade 為 "0"–"4"（0=不分年級，碩/博靠系所名區分，如化學碩 grade 1=碩一）；
+          // 跨系併班同一班別可能對 A 系必修、B 系選修，必須逐系所保留，
+          // 前端「匯入必修」依系所＋年級精確對應，不會把別系必修誤匯入。
+          compulsoryForMap: new Map(),
+          gradesSet: new Set(),
           credit: c.credit != null && c.credit !== "" ? Number(c.credit) : null,
           room: c.room || null,
           schedule,
@@ -239,6 +245,11 @@ async function main() {
       if (c.dept) sec.deptsSet.add(c.dept);
       if (c.classType) sec.classTypesSet.add(c.classType);
       sec.compulsoryValues.add(c.compulsory ?? null);
+      const grade = c.grade != null && c.grade !== "" ? String(c.grade) : null;
+      if (grade) sec.gradesSet.add(grade);
+      if (c.compulsory === true && c.dept) {
+        sec.compulsoryForMap.set(`${c.dept}|${grade ?? ""}`, { dept: c.dept, grade: grade ?? "0" });
+      }
       if (isCurrent && (Number(c.enrolled) || 0) > (Number(sec.enrolled) || 0)) {
         sec.capacity = c.capacity ?? sec.capacity;
         sec.registered = Math.max(sec.registered ?? 0, c.registered ?? 0) || sec.registered;
@@ -259,6 +270,9 @@ async function main() {
         credit: s.credit,
         compulsory: s.compulsoryValues.has(true) ? true : (s.compulsoryValues.has(false) ? false : null),
         compulsoryMixed: s.compulsoryValues.has(true) && s.compulsoryValues.has(false) ? true : undefined,
+        grade: s.gradesSet.size === 1 ? [...s.gradesSet][0] : undefined,
+        grades: s.gradesSet.size > 1 ? [...s.gradesSet].sort() : undefined,
+        compulsoryFor: s.compulsoryForMap.size ? [...s.compulsoryForMap.values()] : undefined,
         room: s.room, schedule: s.schedule,
         capacity: s.capacity, registered: s.registered, enrolled: s.enrolled, remaining: s.remaining,
         english: s.english || undefined, tags: s.tags,

@@ -45,7 +45,11 @@ export interface CourseSection {
   enrolled?: number | null;
   remaining?: number | null;
   english?: boolean | null;
+  /** API 年級 "0"–"4"（0=不分年級，碩/博靠系所名區分）；併班多年級時改用 grades。 */
   grade?: string | null;
+  grades?: string[];
+  /** 哪些系所的哪個年級把這班別列必修（匯入必修精確對應，跨系併班逐系所保留）。 */
+  compulsoryFor?: { dept: string; grade: string }[];
   tags?: string[];
 }
 

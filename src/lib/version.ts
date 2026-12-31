@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.5.0";
+export const APP_VERSION = "1.5.1";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.5.1",
+    date: "2026-12-31",
+    title: "系所輸入篩選與必修自動匯入",
+    items: [
+      "系所改成輸入篩選：排課篩選、精確篩選排除系所、進階搜尋系所都能打字找系所，例如輸入「化」就只剩化學相關系所，點選或用鍵盤選定，清空回到全部。",
+      "排課新增「匯入必修」：選你的系所與年級，先預覽該學期必修清單（時間、學分、推分），同一門多班別可選班別、衝堂會標示警告，確認後一鍵加入課表，已加入的不重複。",
+    ],
+  },
   {
     version: "1.5.0",
     date: "2026-12-31",

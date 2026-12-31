@@ -6,6 +6,7 @@ import { aggregateByCourse, EMPTY_AGGREGATE, fmt } from "@/lib/aggregate";
 import { ScoreBadges, showToast } from "@/components/ui";
 import { BackButton } from "@/components/back";
 import { CourseReviewsDrawer } from "@/components/course-reviews-drawer";
+import { DeptCombobox } from "@/components/dept-combobox";
 import { useInviteNotes } from "@/components/invite";
 import type { CourseSection } from "@/lib/types";
 import {
@@ -55,6 +56,16 @@ function buildBlocks(selected: CourseSection[], days: readonly string[]): Block[
 }
 
 const SEM_LS_KEY = "hkt-schedule-semester";
+const IMPORT_LS_KEY = "hkt-schedule-import-profile"; // { dept, grade }，匯入必修記住系所年級
+
+/** 年級標籤：API grade "0"–"4"（0=不分年級）；碩/博靠系所名區分（化學碩 grade 1=碩一）。 */
+function gradeLabel(grade: string, dept: string): string {
+  if (grade === "0") return "不分年級";
+  const zh = ["", "一", "二", "三", "四"][Number(grade)] ?? grade;
+  if (dept.includes("博")) return `博${zh}`;
+  if (dept.includes("碩")) return `碩${zh}`;
+  return `${zh}年級`;
+}
 
 export default function SchedulePage() {
   const data = useAppData();
@@ -112,6 +123,22 @@ export default function SchedulePage() {
   const [colors, setCourseColor] = useCourseColors();
   const [seatsOnly, setSeatsOnly] = useState(false);
   const [shown, setShown] = useState(PAGE);
+  // 匯入必修：選系所（輸入篩選）＋年級，預覽確認後一鍵加入
+  const [importDept, setImportDept] = useState("");
+  const [importGrade, setImportGrade] = useState("1");
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [importChoices, setImportChoices] = useState<Record<string, string>>({});
+  const [importInclude, setImportInclude] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(IMPORT_LS_KEY) ?? "null") as { dept?: string; grade?: string } | null;
+      if (v?.dept) setImportDept(v.dept);
+      if (v?.grade) setImportGrade(v.grade);
+    } catch { /* ignore */ }
+  }, []);
+  const saveImportProfile = (dept: string, grade: string) => {
+    try { localStorage.setItem(IMPORT_LS_KEY, JSON.stringify({ dept, grade })); } catch { /* ignore */ }
+  };
 
   const sections = useMemo(() => secData?.sections ?? [], [secData]);
   const byCourse = useMemo(
@@ -154,6 +181,77 @@ export default function SchedulePage() {
     () => [...new Set(sections.map((s) => s.credit).filter((v): v is number => v != null))].sort((a, b) => a - b),
     [sections],
   );
+
+  // 匯入必修候選：compulsoryFor 精確對應系所＋年級（跨系併班不會誤匯別系必修）；
+  // 舊資料沒有 compulsoryFor 時退回系所＋必修判定。
+  const hasCompulsoryFor = useMemo(() => sections.some((s) => s.compulsoryFor?.length), [sections]);
+  const importGradeOptions = useMemo(() => {
+    if (!importDept) return ["1", "2", "3", "4", "0"];
+    const grades = [...new Set(sections.flatMap((s) =>
+      (s.compulsoryFor ?? []).filter((c) => c.dept === importDept).map((c) => c.grade)))].sort();
+    return grades.length ? grades : ["1", "2", "3", "4", "0"];
+  }, [sections, importDept]);
+  useEffect(() => {
+    if (importDept && !importGradeOptions.includes(importGrade)) setImportGrade(importGradeOptions[0]);
+  }, [importDept, importGrade, importGradeOptions]);
+  // 同一門必修多班別（同課名不同老師/時間）分一組，預覽時選一個班別
+  const importGroups = useMemo(() => {
+    if (!importDept) return [] as { key: string; nameZh: string; options: CourseSection[] }[];
+    const matched = sections.filter((s) => hasCompulsoryFor
+      ? s.compulsoryFor?.some((c) => c.dept === importDept && c.grade === importGrade)
+      : s.compulsory === true && (s.depts ?? [s.dept]).includes(importDept));
+    const byName = new Map<string, CourseSection[]>();
+    for (const s of matched) {
+      const key = s.nameZh.replace(/\s+/g, "");
+      byName.set(key, [...(byName.get(key) ?? []), s]);
+    }
+    return [...byName.entries()]
+      .map(([key, options]) => ({
+        key, nameZh: options[0].nameZh,
+        options: options.sort((a, b) => scheduleLabel(a).localeCompare(scheduleLabel(b), "zh-Hant") || a.courseNo.localeCompare(b.courseNo)),
+      }))
+      .sort((a, b) => a.nameZh.localeCompare(b.nameZh, "zh-Hant"));
+  }, [sections, importDept, importGrade, hasCompulsoryFor]);
+
+  const openImportPreview = () => {
+    // 預設班別：已選的優先；否則挑與已選＋其他必修最不衝堂的（平手推分高者）
+    const choices: Record<string, string> = {};
+    const include: Record<string, boolean> = {};
+    const chosen: CourseSection[] = [];
+    for (const g of importGroups) {
+      const already = g.options.find((s) => selectedSet.has(s.id));
+      const pick = already ?? [...g.options].sort((a, b) =>
+        conflictsWith(a, [...selected, ...chosen]).length - conflictsWith(b, [...selected, ...chosen]).length
+        || (aggOf(b).push ?? -1) - (aggOf(a).push ?? -1))[0];
+      choices[g.key] = pick.id;
+      include[g.key] = true;
+      chosen.push(pick);
+    }
+    setImportChoices(choices);
+    setImportInclude(include);
+    setPreviewOpen(true);
+  };
+  const importChosenSections = importGroups
+    .filter((g) => importInclude[g.key])
+    .map((g) => g.options.find((s) => s.id === importChoices[g.key]))
+    .filter((s): s is CourseSection => !!s);
+  const confirmImport = () => {
+    const toAdd = importChosenSections.filter((s) => !selectedSet.has(s.id));
+    const alreadyCount = importChosenSections.length - toAdd.length;
+    if (!toAdd.length) { showToast("這些必修都已在課表裡了"); setPreviewOpen(false); return; }
+    // 衝堂警告（含與已選、必修彼此之間），確認後仍可強制加入
+    const groupOptionIds = new Set(importGroups.filter((g) => importInclude[g.key])
+      .flatMap((g) => g.options.map((s) => s.id)));
+    const kept = selected.filter((s) => !groupOptionIds.has(s.id));
+    const conflictNames = toAdd.flatMap((s) =>
+      conflictsWith(s, [...kept, ...importChosenSections]).map((c) => `「${s.nameZh}」與「${c.nameZh}」`));
+    if (conflictNames.length && !confirm(`⚠ 衝堂：${[...new Set(conflictNames)].join("、")}時間重疊。\n仍要加入嗎？（之後可在課表移除或換班別）`)) return;
+    // 同一門已選其他班別時以預覽選的班別取代，不重複加入
+    const next = [...selectedIds.filter((id) => !groupOptionIds.has(id)), ...importChosenSections.map((s) => s.id)];
+    setSelectedIds(next);
+    setPreviewOpen(false);
+    showToast(`已匯入 ${toAdd.length} 門必修${alreadyCount ? `（${alreadyCount} 門原本就在課表）` : ""}`);
+  };
 
   const filtered = useMemo(() => {
     const kw = q.trim().toLowerCase();
@@ -332,6 +430,92 @@ export default function SchedulePage() {
         </span>
       </div>
 
+      <div className="card import-required">
+        <div className="row between wrap gap">
+          <b>🎓 匯入必修</b>
+          <span className="muted small">選你的系所與年級，一鍵把{semesterLabel(semester)}必修加入課表（先預覽、可選班別）</span>
+        </div>
+        <div className="import-required-controls">
+          <DeptCombobox options={deptOptions} value={importDept} placeholder="輸入系所，例如：化"
+            ariaLabel="你的系所"
+            onChange={(v) => { setImportDept(v); setPreviewOpen(false); saveImportProfile(v, importGrade); }} />
+          <select value={importGrade} aria-label="年級"
+            onChange={(e) => { setImportGrade(e.target.value); setPreviewOpen(false); saveImportProfile(importDept, e.target.value); }}>
+            {importGradeOptions.map((g) => (
+              <option key={g} value={g}>{gradeLabel(g, importDept)}</option>
+            ))}
+          </select>
+          <button className="btn" disabled={!importDept || secLoading} onClick={openImportPreview}>
+            預覽必修{importDept ? `（${importGroups.length} 門）` : ""}
+          </button>
+        </div>
+        {previewOpen && (
+          <div className="import-preview">
+            {importGroups.length === 0 ? (
+              <p className="muted">找不到 {importDept} {gradeLabel(importGrade, importDept)} 在{semesterLabel(semester)}的必修。
+                {importGrade !== "0" && "有些系所必修標為不分年級，可換「不分年級」試試；"}也可以確認學期是否選對。</p>
+            ) : (
+              <>
+                <p className="small" style={{ marginTop: 0 }}>
+                  <b>{importDept}・{gradeLabel(importGrade, importDept)}</b>共 {importGroups.length} 門必修，
+                  勾選要加入的；同一門多班別請選一個班別（預設已挑最不衝堂的）。
+                  合計 <b>{importChosenSections.reduce((a, s) => a + (s.credit ?? 0), 0)}</b> 學分。
+                </p>
+                {importGroups.map((g) => {
+                  const choice = g.options.find((s) => s.id === importChoices[g.key]) ?? g.options[0];
+                  const others = [...selected.filter((s) => !g.options.some((o) => o.id === s.id)),
+                    ...importChosenSections.filter((s) => s.id !== choice.id)];
+                  const conflicts = importInclude[g.key] ? conflictsWith(choice, others) : [];
+                  const already = selectedSet.has(choice.id);
+                  return (
+                    <div key={g.key} className={`import-group${conflicts.length ? " conflict" : ""}`}>
+                      <label className="row gap" style={{ margin: 0, fontWeight: 800 }}>
+                        <input type="checkbox" style={{ width: "auto" }} checked={!!importInclude[g.key]}
+                          onChange={(e) => setImportInclude({ ...importInclude, [g.key]: e.target.checked })} />
+                        {g.nameZh}
+                        <span className="muted small" style={{ fontWeight: 400 }}>
+                          {choice.credit ?? "—"} 學分
+                          {aggOf(choice).push != null ? `・推 ${aggOf(choice).push!.toFixed(1)}` : "・尚無評價"}
+                          {already ? "・已在課表" : ""}
+                          {g.options.length > 1 ? `・${g.options.length} 個班別` : ""}
+                        </span>
+                      </label>
+                      {g.options.map((s) => {
+                        const optConflicts = conflictsWith(s, others);
+                        return (
+                          <label key={s.id} className="import-option">
+                            <input type="radio" name={`import-${g.key}`} checked={choice.id === s.id}
+                              disabled={!importInclude[g.key]}
+                              onChange={() => setImportChoices({ ...importChoices, [g.key]: s.id })} />
+                            <span className="small">
+                              <b>{scheduleLabel(s)}</b>・{s.teacher}・{s.courseNo}
+                              {s.classType ? `・${s.classType}` : ""}{s.room ? `・${s.room}` : ""}
+                              {aggOf(s).push != null ? `・推 ${aggOf(s).push!.toFixed(1)}` : ""}
+                              {selectedSet.has(s.id) ? "（已在課表）" : ""}
+                              {optConflicts.length > 0 && (
+                                <span style={{ color: "#c92a2a", fontWeight: 700 }}>
+                                  {" "}⚠ 與「{optConflicts.map((c) => c.nameZh).join("、")}」衝堂
+                                </span>
+                              )}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+                <div className="row gap wrap">
+                  <button className="btn" onClick={confirmImport} disabled={!importChosenSections.length}>
+                    確認加入課表（{importChosenSections.filter((s) => !selectedSet.has(s.id)).length} 門新加入）
+                  </button>
+                  <button className="btn secondary" onClick={() => setPreviewOpen(false)}>取消</button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
       <div className="schedule-layout">
         <section className="schedule-left">
           <div className="row between wrap gap">
@@ -452,10 +636,9 @@ export default function SchedulePage() {
           <input placeholder="搜尋課名、老師、課號、系所…" value={q}
             onChange={(e) => { setQ(e.target.value); resetShown(); }} />
           <div className="schedule-filters">
-            <select value={dept} onChange={(e) => { setDept(e.target.value); resetShown(); }} aria-label="系所">
-              <option value="">全部系所</option>
-              {deptOptions.map((d) => <option key={d} value={d}>{d}</option>)}
-            </select>
+            <DeptCombobox options={deptOptions} value={dept} placeholder="全部系所（輸入篩選）"
+              ariaLabel="系所"
+              onChange={(v) => { setDept(v); resetShown(); }} />
             <select value={compulsory} onChange={(e) => { setCompulsory(e.target.value); resetShown(); }} aria-label="必選修">
               <option value="">必修＋選修</option><option value="必修">必修</option><option value="選修">選修</option>
             </select>
@@ -486,10 +669,9 @@ export default function SchedulePage() {
           <details className="precise-filters">
             <summary>精確篩選（包含／不包含）{preciseCount > 0 ? `・已啟用 ${preciseCount} 項` : ""}</summary>
             <div className="schedule-filters">
-              <select value={excludeDept} onChange={(e) => { setExcludeDept(e.target.value); resetShown(); }} aria-label="排除系所">
-                <option value="">不排除系所</option>
-                {deptOptions.map((d) => <option key={d} value={d}>排除：{d}</option>)}
-              </select>
+              <DeptCombobox options={deptOptions} value={excludeDept} placeholder="不排除系所（輸入篩選）"
+                ariaLabel="排除系所"
+                onChange={(v) => { setExcludeDept(v); resetShown(); }} />
               <select value={englishFilter} onChange={(e) => { setEnglishFilter(e.target.value); resetShown(); }} aria-label="英語授課">
                 <option value="">英語授課不限</option>
                 <option value="english">只看英語授課</option>
