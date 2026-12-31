@@ -16,6 +16,9 @@ import {
 } from "@/lib/externalScores";
 import { loadPrivateNotes, savePrivateNotes, updatePrivateNote, deletePrivateNote, addPrivateNote } from "@/lib/privateNotes";
 import { findMatchingNotes, syncPatch, resolveEditedStatus } from "@/lib/importSync";
+import {
+  loadGeminiKey, saveGeminiKey, clearGeminiKey, maskGeminiKey, parseWithGemini,
+} from "@/lib/geminiParse";
 import type { PrivateNote } from "@/lib/types";
 
 interface Draft extends ImportCandidate {
@@ -685,6 +688,12 @@ export default function ManualImport({
   const textRef = useRef<HTMLTextAreaElement>(null);
   const batchTextRef = useRef<HTMLTextAreaElement>(null);
   const lastParsedText = useRef("");
+  // Gemini 金鑰只存這台裝置 localStorage，不進匯入草稿、不上傳
+  const [geminiKey, setGeminiKey] = useState("");
+  const [geminiKeyInput, setGeminiKeyInput] = useState("");
+  const [geminiBusy, setGeminiBusy] = useState(false);
+  const [geminiMessage, setGeminiMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => { setGeminiKey(loadGeminiKey()); }, []);
   const [restoredAt, setRestoredAt] = useState<number | null>(null);
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
   const draftHydrated = useRef(false);
@@ -810,8 +819,7 @@ export default function ManualImport({
     });
   }, [drafts, existingKeys, sourceUrl]);
 
-  const parseToDrafts = useCallback(async (raw: string): Promise<Draft[]> => {
-    const candidates = parseManualImport(raw);
+  const candidatesToDrafts = useCallback(async (candidates: ImportCandidate[]): Promise<Draft[]> => {
     const next: Draft[] = [];
     for (let i = 0; i < candidates.length; i++) {
       // 目錄反查修正課名/老師拆分（如去掉「跨院」分類前綴）再對應
@@ -821,6 +829,9 @@ export default function ManualImport({
     }
     return next;
   }, [courseIndex]);
+
+  const parseToDrafts = useCallback(
+    (raw: string) => candidatesToDrafts(parseManualImport(raw)), [candidatesToDrafts]);
 
   const handleParse = useCallback(async () => {
     lastParsedText.current = text;
@@ -833,13 +844,36 @@ export default function ManualImport({
     if (!next.length) {
       const diag = diagnoseManualImport(text);
       setMessage(`沒有解析出課程。診斷：找到 ${diag.headerCount} 個標題、${diag.scoreCount} 個分數、通用切分 ${diag.genericCount} 門。` +
-        "可以按下方「手動新增一門」自己填課名/老師/分數，評價內文會帶入文章內容。");
+        "可以按「用 Gemini 解析」試試，或按下方「手動新增一門」自己填課名/老師/分數，評價內文會帶入文章內容。");
       return;
     }
     const review = next.filter((d) => candidateNeedsReview(d, d.courseId, false)).length;
     const priv = next.filter((d) => d.sweet == null && d.cool == null && d.content == null && d.push == null).length;
-    setMessage(`解析出 ${next.length} 門課（自動對應 ${next.length - review} 門、需確認 ${review} 門${priv ? `、無分數私人心得 ${priv} 門（朋友看得到）` : ""}），確認後按「確認儲存」或 Ctrl+Enter。`);
+    setMessage(`解析出 ${next.length} 門課（自動對應 ${next.length - review} 門、需確認 ${review} 門${priv ? `、無分數私人心得 ${priv} 門（朋友看得到）` : ""}），確認後按「確認儲存」或 Ctrl+Enter。` +
+      (review >= 3 ? "需確認較多，也可以按「用 Gemini 解析」重新解析這篇。" : ""));
   }, [text, sourceUrl, parseToDrafts]);
+
+  /** 用 Gemini 解析單篇：結果進同一預覽，文章與草稿不遺失。 */
+  const handleGeminiParse = useCallback(async () => {
+    lastParsedText.current = text;
+    const found = extractSourceUrl(text);
+    if (found && !sourceUrl.trim()) setSourceUrl(found);
+    setGeminiBusy(true);
+    setGeminiMessage({ ok: true, text: "Gemini 解析中…" });
+    try {
+      const candidates = await parseWithGemini(text, geminiKey);
+      const next = await candidatesToDrafts(candidates);
+      setDrafts(next);
+      const review = next.filter((d) => !d.courseId).length;
+      setGeminiMessage({ ok: true,
+        text: `Gemini 解析出 ${next.length} 門課（自動對應 ${next.length - review} 門、需確認對應 ${review} 門），請逐筆核對後按「確認儲存」。` });
+      setMessage("");
+    } catch (e) {
+      setGeminiMessage({ ok: false, text: e instanceof Error ? e.message : "Gemini 解析失敗，文章與草稿都還在。" });
+    } finally {
+      setGeminiBusy(false);
+    }
+  }, [text, sourceUrl, geminiKey, candidatesToDrafts]);
 
   // 單篇加速：貼上後停頓約 0.7 秒自動解析，不用按解析按鈕；
   // 已還原草稿的文字不重解析，避免覆蓋已修正的候選。
@@ -1032,6 +1066,40 @@ export default function ManualImport({
     setParsing(false);
     const review = all.filter((d) => candidateNeedsReview(d, d.courseId, d.duplicate)).length;
     setBatchMessage({ ok: true, text: `共 ${queue.length} 篇、${all.length} 門：自動對應 ${all.length - review} 門、需確認 ${review} 門、重複 ${all.filter((d) => d.duplicate).length} 門。只需處理展開的需確認筆，其餘已勾選，按「一鍵儲存全部」。` });
+  }
+
+  /** 批次逐篇用 Gemini 解析：取代該篇候選，其餘篇不動；重複旗標整批重算。 */
+  async function handleGeminiParseBatchArticle(ai: number) {
+    const article = queue[ai];
+    if (!article) return;
+    setGeminiBusy(true);
+    setBatchMessage({ ok: true, text: `Gemini 解析第 ${ai + 1} 篇中…` });
+    try {
+      const candidates = await parseWithGemini(article.text, geminiKey);
+      const draftsOfArticle = await candidatesToDrafts(candidates);
+      setBatchDrafts((prev) => {
+        const others = prev.filter((d) => d.articleIndex !== ai);
+        const fresh: BatchDraft[] = draftsOfArticle.map((d) => ({
+          ...d, articleIndex: ai, sourceUrl: article.sourceUrl, sourceLabel: article.sourceLabel,
+          semesterFallback: article.semester, duplicate: false, include: true,
+        }));
+        const merged = [...others, ...fresh].sort((a, b) => a.articleIndex - b.articleIndex);
+        const seen = new Set(existingKeys);
+        return merged.map((d) => {
+          const key = externalScoreKey({ courseId: d.courseId, courseName: d.courseName, teacher: d.teacher, sourceUrl: d.sourceUrl || undefined, fingerprint: contentFingerprint(d) });
+          const duplicate = seen.has(key);
+          seen.add(key);
+          return { ...d, duplicate, include: d.include && !duplicate && !(d.unresolvedScores?.length) };
+        });
+      });
+      setBatchMessage({ ok: true,
+        text: `第 ${ai + 1} 篇 Gemini 解析出 ${draftsOfArticle.length} 門，已取代該篇候選，請核對後一鍵儲存。` });
+    } catch (e) {
+      setBatchMessage({ ok: false,
+        text: `第 ${ai + 1} 篇：${e instanceof Error ? e.message : "Gemini 解析失敗，佇列與草稿都還在。"}` });
+    } finally {
+      setGeminiBusy(false);
+    }
   }
 
   async function handleSaveBatch(force = false) {
@@ -1254,6 +1322,46 @@ export default function ManualImport({
       </div>
       {!canEdit && <p className="small muted">你的角色沒有內容管理權限（需 super 或 content）。</p>}
 
+      {mode !== "edit" && (
+        <div className="card" style={{ padding: "10px 14px" }}>
+          <b className="small">Gemini 解析設定</b>
+          <p className="small muted" style={{ margin: "4px 0" }}>
+            規則解析抓不完整時可用 Gemini 解析。金鑰只存在這台裝置的瀏覽器，
+            不會上傳網站或資料庫；到 Google AI Studio（aistudio.google.com）登入後點左邊「Get API key」→「Create API key」即可免費取得。
+            目前狀態：{geminiKey ? `已設定（${maskGeminiKey(geminiKey)}）` : "未設定"}
+          </p>
+          <div className="row gap wrap" style={{ alignItems: "center" }}>
+            <input type="password" value={geminiKeyInput} autoComplete="off"
+              onChange={(e) => setGeminiKeyInput(e.target.value)}
+              placeholder={geminiKey ? "貼上新金鑰可更換" : "貼上 Gemini API 金鑰"}
+              style={{ flex: "1 1 260px" }} />
+            <button className="btn secondary" disabled={!geminiKeyInput.trim()}
+              onClick={() => {
+                saveGeminiKey(geminiKeyInput);
+                setGeminiKey(geminiKeyInput.trim());
+                setGeminiKeyInput("");
+                setGeminiMessage({ ok: true, text: "金鑰已存到這台裝置，之後貼文章可按「用 Gemini 解析」。" });
+              }}>
+              儲存金鑰
+            </button>
+            {geminiKey && (
+              <button className="btn secondary" onClick={() => {
+                clearGeminiKey(); setGeminiKey(""); setGeminiKeyInput("");
+                setGeminiMessage({ ok: true, text: "金鑰已清除。" });
+              }}>
+                清除金鑰
+              </button>
+            )}
+          </div>
+          {geminiMessage && mode === "single" && (
+            <p className="small" role="alert"
+              style={{ color: geminiMessage.ok ? "#2b8a3e" : "#c92a2a", fontWeight: 600 }}>
+              {geminiMessage.text}
+            </p>
+          )}
+        </div>
+      )}
+
       {mode === "single" && (<>
       <p className="small muted">貼上文章後會自動解析（不用按按鈕），來源連結會自動擷取；儲存可用 Ctrl+Enter，存完自動清空方便貼下一篇。不同文章評同一門課是不同評價，兩筆都會保留。</p>
       <label>文章文字（分數公開顯示，評價內文只存後台私人整理）</label>
@@ -1280,7 +1388,13 @@ export default function ManualImport({
       <p>
         <button className="btn secondary" disabled={!canEdit || !text.trim() || parsing} onClick={() => void handleParse()}>
           {parsing ? "解析對應中…" : "重新解析"}
+        </button>{" "}
+        <button className="btn" disabled={!canEdit || !text.trim() || geminiBusy || !geminiKey}
+          title={geminiKey ? "" : "先在上方 Gemini 設定貼上金鑰"}
+          onClick={() => void handleGeminiParse()}>
+          {geminiBusy ? "Gemini 解析中…" : "✨ 用 Gemini 解析"}
         </button>
+        {!geminiKey && <span className="small muted">（先在上方設定金鑰）</span>}
       </p>
       {message && <p className="small">{message}</p>}
       <p>
@@ -1355,6 +1469,11 @@ export default function ManualImport({
                 <span style={{ color: "#c92a2a", fontWeight: 700 }}> ⚠ 已匯入過（{dup.count} 筆，{dup.date}）</span>) : null; })()}
               {(queueDupUrls.get(normalizeSourceUrl(a.sourceUrl)) ?? 0) > 1 && (
                 <span style={{ color: "#c92a2a", fontWeight: 700 }}> ⚠ 與佇列中另一篇連結重複</span>)}
+              <button className="text-btn" disabled={!canEdit || geminiBusy || !geminiKey}
+                title={geminiKey ? "" : "先在上方 Gemini 設定貼上金鑰"}
+                onClick={() => void handleGeminiParseBatchArticle(i)}>
+                {geminiBusy ? "Gemini 解析中…" : "✨ 用 Gemini 解析此篇"}
+              </button>
               <button className="text-btn" onClick={() => setQueue(queue.filter((_, j) => j !== i))}>移除</button>
             </p>
           ))}
