@@ -132,13 +132,14 @@ summary { font-weight: 700; cursor: pointer; }
 /* ===== 排課系統 ===== */
 .schedule-stats { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
 .schedule-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
-.schedule-left, .schedule-right { min-width: 0; }
+.schedule-left, .schedule-right { min-width: 0; max-width: 100%; overflow: hidden; }
 .schedule-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 8px; }
 .schedule-row { display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid #e9ecef; border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; }
 .schedule-row.selected { border-color: #c2255c; background: #fff0f6; }
 .schedule-row.conflict { border-color: #ffa8a8; background: #fff5f5; }
-.timetable-scroll { overflow-x: auto; border: 1px solid #e9ecef; border-radius: 12px; background: #fff; }
-.timetable { display: grid; min-width: 640px; grid-template-rows: 36px repeat(15, 54px); }
+.timetable-scroll { overflow-x: auto; max-width: 100%; border: 1px solid #e9ecef; border-radius: 12px; background: #fff; }
+.timetable { display: grid; width: 100%; min-width: 560px; grid-template-rows: 36px repeat(15, 54px); }
+@media (min-width: 768px) { .timetable { min-width: 0; } }
 .tt-head { display: flex; align-items: center; justify-content: center; font-weight: 800; border-bottom: 1px solid #e9ecef; background: #f8f9fa; }
 .tt-period { position: sticky; left: 0; z-index: 2; background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; color: #868e96; border-bottom: 1px solid #f1f3f5; }
 .tt-period b { font-size: 14px; color: #495057; }
@@ -147,11 +148,11 @@ summary { font-weight: 700; cursor: pointer; }
 .tt-block.focused { outline: 3px solid #212529; }
 .tt-block-name { font-weight: 800; font-size: 13px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .tt-block-meta { font-size: 11px; line-height: 1.35; color: #495057; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* 視窗夠寬才左右分欄；小於 1200px 上下排版，課表不被清單覆蓋 */
-@media (min-width: 1200px) {
-  .schedule-layout { grid-template-columns: minmax(440px, 5fr) minmax(0, 7fr); }
+/* 視窗夠寬才左右分欄；小於 1100px 上下排版。課表欄位 minmax(0,1fr) 可縮放，
+   週一到週五永遠完整落在左欄內，不被右欄覆蓋；表格在右欄內自行捲動。 */
+@media (min-width: 1100px) {
+  .schedule-layout { grid-template-columns: minmax(480px, 6fr) minmax(0, 7fr); }
   .schedule-left { position: sticky; top: 84px; }
-  .timetable { min-width: 0; }
 }
 
 /* ===== 排課頁版面（與全站同一容器寬，切換不跳動） ===== */
@@ -164,7 +165,7 @@ summary { font-weight: 700; cursor: pointer; }
 .schedule-right h2 { margin-top: 0; }
 
 /* ===== 排課清單表格（桌機分欄、手機卡片分行標籤） ===== */
-.schedule-table-wrap { overflow-x: auto; border: 1px solid #e9ecef; border-radius: 12px; background: #fff; }
+.schedule-table-wrap { overflow-x: auto; max-width: 100%; border: 1px solid #e9ecef; border-radius: 12px; background: #fff; }
 .schedule-table { border-collapse: collapse; width: 100%; min-width: 800px; font-size: 13px; }
 .schedule-table th { text-align: left; background: #f8f9fa; color: #495057; font-size: 12px; padding: 8px; border-bottom: 1px solid #e9ecef; white-space: nowrap; position: sticky; top: 0; }
 .schedule-table td { padding: 8px; border-bottom: 1px solid #f1f3f5; vertical-align: top; }

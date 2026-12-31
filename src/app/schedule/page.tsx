@@ -539,7 +539,7 @@ export default function SchedulePage() {
             <p className="muted small">提示：點課表空格篩選該時段課程，拖曳可多選，再點一次取消。</p>
           )}
           <div className="timetable-scroll">
-            <div className="timetable" style={{ gridTemplateColumns: `52px repeat(${days.length}, minmax(104px, 1fr))` }}>
+            <div className="timetable" style={{ gridTemplateColumns: `44px repeat(${days.length}, minmax(0, 1fr))` }}>
               <div className="tt-head" />
               {days.map((d) => <div key={d} className="tt-head">週{d}</div>)}
               {PERIODS.map((p, pi) => (

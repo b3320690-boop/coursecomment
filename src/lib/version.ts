@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.5.8";
+export const APP_VERSION = "1.5.9";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,14 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.5.9",
+    date: "2026-12-31",
+    title: "排課版面修正",
+    items: [
+      "修正排課頁課表週五欄被右邊清單擋住的問題：課表欄位改為可縮放，任何視窗寬度週一到週五都完整顯示，課程清單表格在右欄內自行捲動。",
+    ],
+  },
   {
     version: "1.5.8",
     date: "2026-12-31",
