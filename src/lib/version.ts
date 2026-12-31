@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.5.5";
+export const APP_VERSION = "1.5.6";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.5.6",
+    date: "2026-12-31",
+    title: "排行榜改單欄、顯示老師課程",
+    items: [
+      "課程推分榜與老師推分榜改為單欄一排，名次、名稱、筆數與推分對齊，電腦和手機看起來一致。",
+      "老師榜每列後面直接顯示該老師開的課程（有評價的優先，附該課推分），點課程標籤進課程頁，課程多時點「更多」到老師頁看全部；課程榜每列顯示老師與系所。",
+    ],
+  },
   {
     version: "1.5.5",
     date: "2026-12-31",

@@ -43,6 +43,23 @@ label { display: block; font-weight: 700; margin: 14px 0 6px; }
 .score-btn.selected { border-color: #c2255c; color: #c2255c; background: #fff0f6; }
 h1 { font-size: 24px; } h2 { font-size: 19px; margin-top: 28px; }
 .rank-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px; background: #fff; border: 1px solid #e9ecef; border-radius: 12px; margin-bottom: 8px; }
+/* 排行榜單欄一排：名次／名稱與資訊／推分對齊，老師列後面接開的課程標籤 */
+.rank-list { display: flex; flex-direction: column; gap: 8px; }
+.rank-item { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; background: #fff; border: 1px solid #e9ecef; border-radius: 12px; }
+.rank-item:hover { border-color: #f3c6d8; box-shadow: 0 4px 16px rgba(194,37,92,.08); }
+.rank-no { font-size: 20px; font-weight: 800; color: #868e96; text-align: center; }
+.rank-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.rank-name { font-weight: 800; font-size: 17px; overflow-wrap: anywhere; }
+.rank-name:hover { color: #c2255c; }
+.rank-meta { overflow-wrap: anywhere; }
+.rank-push { font-size: 26px; text-align: right; min-width: 56px; }
+.rank-teacher-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.rank-teacher-courses { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rank-course-chip { display: inline-flex; align-items: center; gap: 6px; background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 999px; padding: 3px 10px; font-size: 13px; font-weight: 600; }
+.rank-course-chip:hover { border-color: #f3c6d8; background: #fff0f6; color: #c2255c; }
+.rank-course-push { color: #c2255c; font-weight: 800; white-space: nowrap; }
+.rank-more { font-size: 13px; font-weight: 700; color: #c2255c; white-space: nowrap; }
+.rank-more:hover { text-decoration: underline; }
 .outline-link { color: #1971c2; font-weight: 700; font-size: 13px; white-space: nowrap; }
 .outline-link:hover { text-decoration: underline; }
 .outline-name { color: #1971c2; font-weight: 700; text-decoration: none; }
@@ -58,7 +75,7 @@ summary { font-weight: 700; cursor: pointer; }
 .topbar-inner { display: flex; align-items: baseline; gap: 10px; width: 100%; }
 .brand { display: flex; gap: 10px; align-items: baseline; }
 .top-nav { display: none; }
-.card-grid > *, .review-grid > *, .rank-grid > * { min-width: 0; }
+.card-grid > *, .review-grid > * { min-width: 0; }
 .review-grid .card { overflow-wrap: anywhere; }
 .course-name { overflow-wrap: anywhere; }
 
@@ -67,8 +84,6 @@ summary { font-weight: 700; cursor: pointer; }
   .card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .card-grid > .card { margin-bottom: 0; height: 100%; }
   .review-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
-  .rank-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
-  .rank-grid > .rank-row { margin-bottom: 0; }
   .stats-grid { grid-template-columns: repeat(4, 1fr); }
 }
 
@@ -105,7 +120,6 @@ summary { font-weight: 700; cursor: pointer; }
   .card-grid { grid-template-columns: repeat(4, 1fr); }
   .search-results .card-grid { grid-template-columns: repeat(3, 1fr); }
   .review-grid { grid-template-columns: repeat(3, 1fr); }
-  .rank-grid { grid-template-columns: repeat(3, 1fr); }
 }
 .back-btn { display: inline-flex; align-items: center; gap: 4px; background: #fff; border: 1.5px solid #dee2e6; border-radius: 999px; padding: 10px 18px; font-size: 16px; font-weight: 800; color: #c2255c; cursor: pointer; margin-bottom: 12px; min-height: 44px; }
 .back-btn:hover { background: #fff0f6; border-color: #c2255c; }
