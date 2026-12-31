@@ -713,7 +713,7 @@ export default function ManualImport({
     const next: Draft[] = [];
     for (let i = 0; i < candidates.length; i++) {
       const c = candidates[i];
-      next.push({ ...c, courseId: autoMatch(matchCourses(c, courseIndex), c.teacher)?.id ?? null });
+      next.push({ ...c, courseId: autoMatch(matchCourses(c, courseIndex), c.teacher, c.semester)?.id ?? null });
       if (i % 4 === 3) await new Promise((r) => setTimeout(r, 0));
     }
     return next;

@@ -152,6 +152,33 @@ function findScoreHits(text: string): ScoreHit[] {
       hits.push({ field, value, start: m.index, end: m.index + m[0].length });
     }
   }
+  // 月亮 emoji 型：「給分：🌝🌝🌝🌝🌖」「難度：🌝🌚🌚🌚🌚」「推薦程度：🌝🌝🌚🌚🌚」
+  // 🌝=1、🌖=0.75、🌗=0.5、🌘=0.25、🌚=0，五顆加總 0–5；
+  // 給分→甜、推薦→推；難度→涼反向換算（涼 = 6 - 難度，難度1→涼5、難度5→涼1）。
+  const MOON_VALUE: Record<string, number> = {
+    "🌝": 1, "🌕": 1, "🌖": 0.75, "🌔": 0.75, "🌗": 0.5, "🌓": 0.5,
+    "🌘": 0.25, "🌒": 0.25, "🌚": 0, "🌑": 0,
+  };
+  const moonRe = /(給分|難度|推薦程度|推薦指數|推薦度|推薦|甜度|涼度|內容|料|推|甜|涼)\s*(?:是|為)?\s*[:：]?\s*([🌝🌕🌖🌔🌗🌓🌘🌒🌚🌑]{1,5})/gu;
+  for (const m of text.matchAll(moonRe)) {
+    const moons = [...m[2]];
+    const raw = moons.reduce((sum, c) => sum + (MOON_VALUE[c] ?? 0), 0);
+    const label = m[1];
+    const field: ScoreField =
+      label === "給分" || label.startsWith("甜") ? "sweet"
+      : label === "難度" || label.startsWith("涼") ? "cool"
+      : label === "內容" || label === "料" ? "content"
+      : "push";
+    const value = clampScore(label === "難度" ? 6 - raw : raw);
+    if (value == null) continue;
+    const fmt = (v: number) => v.toFixed(2).replace(/0$/, "");
+    hits.push({
+      field, value, start: m.index, end: m.index + m[0].length,
+      conversion: label === "難度"
+        ? `涼 原文難度 ${m[2]}（${fmt(raw)}）→ 反向換算 ${fmt(value)}`
+        : `${FIELD_LABEL[field]} 原文 ${m[2]} → 換算 ${fmt(value)}`,
+    });
+  }
   // 無標籤、單獨一行的星號視為推薦程度，如「★★★★☆」
   for (const m of text.matchAll(/(?:^|\n)[ \t]*([★☆]{2,5}(?:\.5)?)[ \t]*(?=\n|$)/g)) {
     const filled = (m[1].match(/★/g) ?? []).length;
@@ -229,9 +256,9 @@ function clusterHits(hits: ScoreHit[]): ScoreHit[][] {
 const NOISE_RE =
   /^(心得|分享|修課心得|選課心得|課程心得|上課方式|評分方式|給分|出席|作業|報告|考試|點名|適合|標籤|總結|結論|補充|注意|推薦給|課程內容|內容|方式|修課成績|成績|學期|年級|ps|p\.s)/i;
 
-/** 分類標題行，如「一、博雅」「ㄧ、跨院」（注音ㄧ誤打）「二、跨院」「通識」「跨院選修」。 */
+/** 分類標題行，如「一、博雅」「ㄧ、跨院」（注音ㄧ誤打）「二、跨院」「通識」「跨院選修」「〔跨院〕」「〔企管系選修〕」。 */
 const CATEGORY_RE =
-  /^([一二三四五六七八九十ㄧ]+、|第[一二三四五六七八九十\d]+[類部分])|^（?(博雅|通識|跨院|跨院選修|系必修|系選修|必修|選修|體育|其他|研究所|大學部)）?[:：]?$/;
+  /^([一二三四五六七八九十ㄧ]+、|第[一二三四五六七八九十\d]+[類部分])|^（?(博雅|通識|跨院|跨院選修|系必修|系選修|必修|選修|體育|其他|研究所|大學部)）?[:：]?$|^[〔【][^〕】]{1,12}[〕】]$/;
 
 /** 是否像課名標題行（短、無句讀），心得句子不算。 */
 function looksLikeHeader(line: string): boolean {
@@ -447,7 +474,8 @@ function cleanBodyText(rawBody: string): string {
   );
   if (cut >= 0) lines = lines.slice(0, cut);
   lines = lines.filter((l) =>
-    !/^(修課成績|最後成績|期末成績|學期成績|成績)\s*(是|為)?\s*[:：]?\s*(A\+|A-|A|B\+|B-|B|C\+|C-|C|D|E|F|不通過|未通過|通過|\d{1,3}(\.\d+)?\s*分?)$/.test(l));
+    !/^(修課成績|最後成績|期末成績|學期成績|成績)\s*(是|為)?\s*[:：]?\s*(A\+|A-|A|B\+|B-|B|C\+|C-|C|D|E|F|不通過|未通過|通過|\d{1,3}(\.\d+)?\s*分?)$/.test(l) &&
+    !/^(給分|難度|推薦程度|推薦指數|推薦度|推薦|甜度|涼度|內容|料|推|甜|涼)\s*[:：]?\s*[🌝🌕🌖🌔🌗🌓🌘🌒🌚🌑]{1,5}$/u.test(l));
   const isJunk = (l: string) =>
     !l || /^[-—_=~*]+$/.test(l) || CATEGORY_RE.test(l) || CHAPTER_RE.test(l) ||
     /^(修課成績|成績)\s*[:：]/.test(l);
@@ -537,6 +565,87 @@ function parseSlashArticle(text: string): ImportCandidate[] | null {
 }
 
 /**
+ * 月亮 emoji 評分格式標題行：「112-1城市觀光行銷學 A」
+ * 「109-1\t[中山x高美館] 城市藝術場域探索與實踐 A-」
+ * 「110-2後真相時代的批判性思維（全英） A+」「111-1 商用英文（一）A」
+ * 學期+課名+成績、無老師；分數是給分/難度/推薦程度三行月亮 emoji。
+ * 老師留空，靠課名+學期對應目錄（該學期只有一位老師才自動選定）。
+ */
+function parseMoonHeader(line: string): Omit<CourseGuess, "headerStart"> | null {
+  const m = line.match(/^(\d{3})-([123])\s*(.+?)\s*([A-F][+-]?)$/);
+  if (!m) return null;
+  const courseName = m[3].trim();
+  if (!courseName || courseName.length > 40) return null;
+  if (/[。，！？；🌝🌕🌖🌔🌗🌓🌘🌒🌚🌑]/u.test(courseName)) return null;
+  if (/(給分|難度|推薦程度)\s*[:：]/.test(courseName)) return null;
+  return {
+    courseName, teacher: "", semester: `${m[1]}${m[2]}`,
+    grade: normalizeGrade(m[4]), headerHint: line,
+  };
+}
+
+const MOON_SCORE_LINE_RE =
+  /^(給分|難度|推薦程度|推薦指數|推薦度|推薦|甜度|涼度|內容|料|推|甜|涼)\s*[:：]?\s*[🌝🌕🌖🌔🌗🌓🌘🌒🌚🌑]{1,5}/u;
+
+/** 月亮 emoji 格式整篇解析：標題行後緊跟月亮分數行才算一門課，避免心得句子誤判。 */
+function parseMoonArticle(text: string): ImportCandidate[] | null {
+  const lines = text.split("\n");
+  const starts: { offset: number; guess: Omit<CourseGuess, "headerStart"> }[] = [];
+  let offset = 0;
+  const lineOffsets = lines.map((l) => { const s = offset; offset += l.length + 1; return s; });
+  lines.forEach((raw, i) => {
+    const guess = parseMoonHeader(normalizeText(raw).trim());
+    if (!guess) return;
+    // 標題後 6 行內要有月亮分數行（給分/難度/推薦程度）
+    const following = lines.slice(i + 1, i + 7).map((l) => normalizeText(l).trim());
+    if (!following.some((l) => MOON_SCORE_LINE_RE.test(l))) return;
+    starts.push({ offset: lineOffsets[i], guess });
+  });
+  if (!starts.length) return null;
+  return starts.map((st, idx) => {
+    const segEnd = idx + 1 < starts.length ? starts[idx + 1].offset : text.length;
+    const segment = text.slice(st.offset, segEnd);
+    const nl = segment.indexOf("\n");
+    const body = nl >= 0 ? segment.slice(nl + 1) : "";
+    const scores: Record<ScoreField, number | null> = { sweet: null, cool: null, push: null, content: null };
+    const scoreConversions: string[] = [];
+    const unresolvedScores: { field: ScoreField; value: number }[] = [];
+    for (const h of findScoreHits(body)) {
+      if (h.value != null && scores[h.field] == null) {
+        scores[h.field] = h.value;
+        if (h.conversion) scoreConversions.push(h.conversion);
+      }
+      if (h.unresolvedValue != null && !unresolvedScores.some((u) => u.field === h.field)) {
+        unresolvedScores.push({ field: h.field, value: h.unresolvedValue });
+      }
+    }
+    let pushAuto = false;
+    if (scores.push == null && !unresolvedScores.some((u) => u.field === "push")) {
+      const auto = computeAutoPush(scores.sweet, scores.cool, scores.content);
+      if (auto != null) { scores.push = auto; pushAuto = true; }
+    }
+    const warnings: string[] = [];
+    for (const u of unresolvedScores) {
+      warnings.push(`${FIELD_LABEL[u.field]}分數 ${u.value} 未寫分母，可能是 ${u.value <= 10 ? "10" : "100"} 分制，請確認換算或手動修改後才能儲存`);
+    }
+    const missing = (["sweet", "cool", "push"] as ScoreField[])
+      .filter((f) => scores[f] == null && !unresolvedScores.some((u) => u.field === f))
+      .map((f) => FIELD_LABEL[f]);
+    if (missing.length) warnings.push(`缺${missing.join("、")}分數`);
+    // 無老師不警告：對應不到課程時 courseId 為空，批次匯入會自動列需確認
+    return {
+      ...st.guess, ...scores,
+      text: cleanBodyText(body),
+      confidence: 0.9,
+      warnings,
+      ...(scoreConversions.length ? { scoreConversions } : {}),
+      ...(unresolvedScores.length ? { unresolvedScores } : {}),
+      ...(pushAuto ? { pushAuto } : {}),
+    };
+  });
+}
+
+/**
  * 解析貼上文字，輸出候選清單（一篇多課會拆成多筆）。
  * 回傳課名/老師/分數與該門課的評價內文（text，僅供管理員私人整理）；
  * headerHint 僅供預覽修正、不入庫。
@@ -546,6 +655,8 @@ export function parseManualImport(raw: string): ImportCandidate[] {
   if (!text.trim()) return [];
   const slash = parseSlashArticle(text);
   if (slash) return slash;
+  const moon = parseMoonArticle(text);
+  if (moon) return moon;
   const clusters = clusterHits(findScoreHits(text));
 
   if (clusters.length === 0) {
@@ -751,7 +862,8 @@ export function matchCourses(
 ): CourseMatch[] {
   const index = toIndex(courses);
   const surnameOnly = !!candidate.teacher && isSurnameOnly(candidate.teacher);
-  const candName = normKey(candidate.courseName);
+  // 文章常寫「社會文化分析（全英）」，目錄課名不含（全英）（另有 english 欄位），比對時去掉
+  const candName = normKey(candidate.courseName.replace(/[（(]全英[）)]/g, ""));
   const candNameSet = new Set(candName);
   const candTeacher = normKey(candidate.teacher);
   const candTeacherSet = new Set(candTeacher);
@@ -801,8 +913,13 @@ export function matchCourses(
       }
     }
     const offeredInSemester = !!candidate.semester && e.semesters.has(candidate.semester);
+    // 文章沒寫老師（如月亮 emoji 格式只有學期+課名+成績）：
+    // 只靠課名+學期評分，課名完全相符且該學期有開課才拿滿分；
+    // 同課名多位老師時靠學期加分區分，學期不在目錄（109/110）則同分列需確認。
     const score = Math.min(1, Math.max(
-      nameScore * 0.7 + teacherScore * 0.25 + (offeredInSemester ? 0.05 : 0),
+      candidate.teacher
+        ? nameScore * 0.7 + teacherScore * 0.25 + (offeredInSemester ? 0.05 : 0)
+        : nameScore * 0.95 + (offeredInSemester ? 0.05 : 0),
       swapped
     ));
     if (score >= 0.45) {
@@ -849,10 +966,18 @@ export function searchCourses(
  *  例如同課名不同老師、或異體字夏皓清/夏晧清，交管理員確認）；
  *  且明顯領先第二名。例外：前幾名是同課名+同老師的跨系所/分班重複條目時，
  *  選開課學期最多、最近開課的那筆。 */
-export function autoMatch(matches: CourseMatch[], candidateTeacher = ""): Course | null {
+export function autoMatch(
+  matches: CourseMatch[], candidateTeacher = "", candidateSemester?: string
+): Course | null {
   const [top] = matches;
   if (!top || top.score < 0.8 || top.nameScore < 0.85) return null;
   if (candidateTeacher && top.teacherScore < 0.85) return null;
+  // 文章沒寫老師：課名要完全相符、且該學期目錄有開課才自動選定；
+  // 學期不在目錄（109/110）或沒寫學期，列需確認給候選，不亂配。
+  if (!candidateTeacher) {
+    if (top.nameScore < 0.99) return null;
+    if (!candidateSemester || !(top.course.semesters ?? []).includes(candidateSemester)) return null;
+  }
   // 學期有開課的加分（0.05）是有效區分，只把幾乎同分者視為平手
   const tied = matches.filter((m) => top.score - m.score < 0.02);
   if (tied.length > 1) {
