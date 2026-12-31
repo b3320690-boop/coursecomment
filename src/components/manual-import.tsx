@@ -25,7 +25,19 @@ import type { PrivateNote } from "@/lib/types";
 
 interface Draft extends ImportCandidate {
   courseId: string | null;
+  /** 額外對應課程（上下學期等同一筆心得對應多門）；null 為尚未選的空欄。 */
+  extraCourseIds?: (string | null)[];
 }
+
+/** 一筆候選實際要存的對應課程 id 清單（主對應＋額外，去重、去空）。 */
+const draftCourseIds = (d: Draft): (string | null)[] => {
+  const ids: (string | null)[] = [d.courseId];
+  for (const id of d.extraCourseIds ?? []) {
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+};
+const draftSaveCount = (d: Draft) => draftCourseIds(d).length;
 
 /** 手動匯入草稿（只存這台裝置的 localStorage，刷新不遺失；儲存成功後清除）。 */
 interface ManualImportDraft {
@@ -151,6 +163,8 @@ function normalizeDraft(x: Partial<Draft> | null | undefined): Draft {
     headerHint: typeof x?.headerHint === "string" ? x.headerHint : "",
     text: typeof x?.text === "string" ? x.text : "",
     courseId: typeof x?.courseId === "string" ? x.courseId : null,
+    extraCourseIds: Array.isArray(x?.extraCourseIds)
+      ? x.extraCourseIds.filter((id) => id === null || typeof id === "string") : undefined,
     pushAuto: x?.pushAuto === true ? true : undefined,
     grade: typeof x?.grade === "string" && x.grade ? x.grade : undefined,
     adminOnly: x?.adminOnly === true ? true : undefined,
@@ -175,6 +189,50 @@ function GradeSelect({ value, onChange }: {
       {custom && <option value={custom}>{custom}（原文）</option>}
       {GRADE_OPTIONS.map((g) => <option key={g} value={g}>{g}</option>)}
     </select>
+  );
+}
+
+/** 額外對應課程選擇器：候選下拉＋手動搜尋，可移除。 */
+function ExtraCoursePicker({ value, matches, courseIndex, label, onChange, onRemove }: {
+  value: string | null;
+  matches: ReturnType<typeof matchCourses>;
+  courseIndex: CourseIndex;
+  label: string;
+  onChange: (id: string | null) => void;
+  onRemove: () => void;
+}) {
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounced(search);
+  const results = useMemo(
+    () => searchCourses(courseIndex, debouncedSearch, 8), [courseIndex, debouncedSearch]);
+  const selected = value ? courseIndex.byId.get(value) : undefined;
+  return (
+    <div style={{ border: "1px dashed #ced4da", borderRadius: 10, padding: "8px 12px", margin: "8px 0" }}>
+      <div className="row between wrap gap">
+        <b className="small">{label}{selected ? `：${selected.nameZh}・${selected.teacher}` : "（尚未選）"}</b>
+        <button className="text-btn" onClick={onRemove}>移除這個對應</button>
+      </div>
+      <select value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
+        <option value="">選擇對應課程…</option>
+        {matches.map((m) => (
+          <option key={m.course.id} value={m.course.id}>
+            {m.course.nameZh}・{m.course.teacher}・{deptLabel(m.course)}・開課 {m.course.semesters?.join("/") ?? m.course.semester ?? "—"}（{m.reason}）
+          </option>
+        ))}
+        {selected && !matches.some((m) => m.course.id === selected.id) && (
+          <option value={selected.id}>{selected.nameZh}・{selected.teacher}・{deptLabel(selected)}（手動選擇）</option>
+        )}
+      </select>
+      <input value={search} onChange={(e) => setSearch(e.target.value)}
+        placeholder="手動搜尋選課：輸入課名或老師…" />
+      {results.map((c) => (
+        <p key={c.id} className="small">
+          <button className="text-btn" onClick={() => { onChange(c.id); setSearch(""); }}>
+            選 {c.nameZh}・{c.teacher}・{deptLabel(c)}・最近開課 {c.semester ?? "—"}
+          </button>
+        </p>
+      ))}
+    </div>
   );
 }
 
@@ -340,6 +398,30 @@ const DraftCard = memo(function DraftCard({
           </button>
         </p>
       ))}
+      {(d.extraCourseIds ?? []).map((extraId, ei) => (
+        <ExtraCoursePicker key={ei} value={extraId} matches={matches} courseIndex={courseIndex}
+          label={`額外對應 ${ei + 1}（同一筆心得也存到這門）`}
+          onChange={(id) => onUpdate(index, {
+            extraCourseIds: (d.extraCourseIds ?? []).map((x, j) => (j === ei ? id : x)) })}
+          onRemove={() => onUpdate(index, {
+            extraCourseIds: (d.extraCourseIds ?? []).filter((_, j) => j !== ei) })} />
+      ))}
+      <p className="row gap wrap" style={{ alignItems: "center" }}>
+        <button className="btn secondary"
+          onClick={() => onUpdate(index, { extraCourseIds: [...(d.extraCourseIds ?? []), null] })}>
+          ＋再對應一門課程（上下學期）
+        </button>
+        {draftSaveCount(d) > 1 && (
+          <span className="small" style={{ color: "#1971c2", fontWeight: 700 }}>
+            這筆將存 {draftSaveCount(d)} 門（每門各一筆分數與心得）
+          </span>
+        )}
+        {(d.extraCourseIds ?? []).some((id) => !id) && (
+          <span className="small" style={{ color: "#e67700", fontWeight: 700 }}>
+            ⚠ 有額外對應還沒選課程，儲存時會略過空欄
+          </span>
+        )}
+      </p>
       <p>
         <button className="btn secondary" onClick={() => onRemove(index)}>
           {removeLabel}
@@ -997,7 +1079,12 @@ export default function ManualImport({
 
   interface SaveEntry { draft: Draft; sourceUrl: string; sourceLabel: string; semester: string }
   /** 單篇與批次共用儲存：逐筆寫入、重複跳過、待對應存 pending，回傳彙總與失敗課名。 */
-  const saveEntries = useCallback(async (entries: SaveEntry[]) => {
+  const saveEntries = useCallback(async (rawEntries: SaveEntry[]) => {
+    // 一筆候選可對應多門（上下學期）：逐門展開，各存一筆分數與私人心得；
+    // 重複判定以來源＋課程為準，不同課程不互擋。
+    const entries = rawEntries.flatMap((e) =>
+      draftCourseIds(e.draft).map((courseId) => ({
+        ...e, draft: { ...e.draft, courseId, extraCourseIds: undefined } })));
     const valid = entries.filter(({ draft: d }) => (d.courseName ?? "").trim() &&
       (d.sweet != null || d.cool != null || d.push != null || d.content != null || (d.text ?? "").trim()));
     const pushOf = (d: Draft) => d.push ?? computeAutoPush(d.sweet ?? null, d.cool ?? null, d.content ?? null);
@@ -1440,6 +1527,30 @@ export default function ManualImport({
           if (res.failed.length) throw new Error(res.failed[0].error);
           scores = [...res.saved, ...scores];
         }
+        // 複製對應到其他課程（上下學期）：每門各存一筆分數與私人心得，
+        // 重複判定以來源＋課程為準，已存在就跳過不覆寫。
+        for (const extraId of (r.extraCourseIds ?? []).filter(
+          (id): id is string => !!id && id !== r.courseId)) {
+          const extraCourse = courseIndex.byId.get(extraId);
+          const extraFields = {
+            ...fields, courseId: extraId,
+            courseName: extraCourse?.nameZh ?? fields.courseName,
+            teacher: extraCourse?.teacher ?? fields.teacher,
+          };
+          if (!r.adminOnly && hasScore) {
+            const res = await saveExternalScores(
+              [{ ...extraFields, status: "active" as const, fingerprint, createdBy }], scores);
+            if (res.failed.length) throw new Error(res.failed[0].error);
+            scores = [...res.saved, ...scores];
+          }
+          if (r.text.trim()) {
+            const nres = await savePrivateNotes(
+              [{ ...extraFields, text: r.text.trim(), adminOnly: r.adminOnly === true,
+                 fingerprint, createdBy }], notes);
+            if (nres.failed.length) throw new Error(nres.failed[0].error);
+            notes = [...nres.saved, ...notes];
+          }
+        }
         ok++;
       } catch (e) {
         const code = (e as { code?: string })?.code ?? (e instanceof Error ? e.message : String(e));
@@ -1646,7 +1757,7 @@ export default function ManualImport({
       {drafts.length > 0 && (
         <p>
           <button className="btn" disabled={!canEdit || busy || parsing} onClick={() => void handleSave()}>
-            {busy ? "儲存中…" : `確認儲存 ${drafts.length} 筆（Ctrl+Enter）`}
+            {busy ? "儲存中…" : `確認儲存 ${drafts.reduce((n, d) => n + draftSaveCount(d), 0)} 筆（${drafts.length} 門候選，Ctrl+Enter）`}
           </button>
         </p>
       )}
@@ -1746,7 +1857,7 @@ export default function ManualImport({
           </p>
           <div className="row gap wrap" style={{ alignItems: "center", margin: "8px 0" }}>
             <button className="btn" disabled={!canEdit || busy} onClick={() => void handleSaveBatch()}>
-              {busy ? "儲存中…" : `一鍵儲存全部（已勾選 ${batchStats.included} 筆）`}
+              {busy ? "儲存中…" : `一鍵儲存全部（已勾選 ${batchStats.included} 門候選、將存 ${batchDrafts.filter((d) => d.include).reduce((n, d) => n + draftSaveCount(d), 0)} 筆）`}
             </button>
             {batchDrafts.some((d) => !d.courseId) ? (
               <button className="btn secondary" style={{ borderColor: "#e67700", color: "#e67700", fontWeight: 700 }}
@@ -1771,6 +1882,7 @@ export default function ManualImport({
                       第 {d.articleIndex + 1} 篇・<b>{course?.nameZh ?? d.courseName}</b>・{course?.teacher ?? d.teacher}
                       ・甜 {fmtScore(d.sweet)} 涼 {fmtScore(d.cool)} 料 {fmtScore(d.content)} 推 {fmtScore(d.push)}
                       {d.grade ? `・成績 ${d.grade}` : ""}
+                      {draftSaveCount(d) > 1 ? `・將存 ${draftSaveCount(d)} 門` : ""}
                       {!d.courseId ? "・⚠ 未對應課程" : d.duplicate ? "・⚠ 同來源重複，儲存會跳過" : review ? "・⚠ 需確認" : "・✓ 自動對應"}
                     </span>
                     {!review && (
@@ -1790,7 +1902,7 @@ export default function ManualImport({
           })}
           <p>
             <button className="btn" disabled={!canEdit || busy} onClick={() => void handleSaveBatch()}>
-              {busy ? "儲存中…" : `一鍵儲存全部（已勾選 ${batchStats.included} 筆）`}
+              {busy ? "儲存中…" : `一鍵儲存全部（已勾選 ${batchStats.included} 門候選、將存 ${batchDrafts.filter((d) => d.include).reduce((n, d) => n + draftSaveCount(d), 0)} 筆）`}
             </button>
           </p>
         </>
@@ -1903,6 +2015,7 @@ export default function ManualImport({
                   <b>{course?.nameZh ?? r.courseName}</b>・{course?.teacher ?? r.teacher}
                   ・甜 {fmtScore(r.sweet)} 涼 {fmtScore(r.cool)} 料 {fmtScore(r.content)} 推 {fmtScore(r.push)}
                   {r.grade ? `・成績 ${r.grade}` : ""}
+                  {draftSaveCount(r) > 1 ? `・將複製存 ${draftSaveCount(r)} 門` : ""}
                   {r.courseId ? "" : "・⚠ 未對應課程"}
                   {r.status === "hidden" ? "・已隱藏" : ""}
                   {r.adminOnly ? "・僅自己看" : ""}
