@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.5.9";
+export const APP_VERSION = "1.6.0";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,14 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.6.0",
+    date: "2027-01-02",
+    title: "手機底部導覽新增排課",
+    items: [
+      "手機版底部導覽新增「排課」，不用再從首頁或我的頁繞過去；導覽改為六格（首頁、排行榜、排課、＋評分、收藏、我的），＋評分維持醒目粉紅按鈕，目前所在頁面會高亮。",
+    ],
+  },
   {
     version: "1.5.9",
     date: "2026-12-31",

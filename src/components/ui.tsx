@@ -47,6 +47,7 @@ export function BottomNav() {
     <nav className="bottom-nav">
       {item("/", "首頁")}
       {item("/rankings", "排行榜")}
+      {item("/schedule", "排課")}
       <Link href="/post" className="nav-post" aria-label="評分">＋評分</Link>
       {item("/favorites", "收藏")}
       {item("/my", "我的")}

@@ -19,10 +19,10 @@ a { color: inherit; text-decoration: none; }
 .row { display: flex; align-items: center; } .between { justify-content: space-between; }
 .wrap { flex-wrap: wrap; } .gap { gap: 8px; }
 .demo-tag { display: inline-block; background: #fff3bf; color: #e67700; border-radius: 6px; padding: 1px 8px; font-size: 12px; font-weight: 700; margin: 6px 0; }
-.bottom-nav { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid #e9ecef; display: flex; align-items: center; justify-content: space-around; padding: 8px 4px calc(8px + env(safe-area-inset-bottom)); z-index: 10; }
-.nav-item { padding: 8px 10px; color: #495057; font-weight: 600; }
-.nav-item.active { color: #c2255c; }
-.nav-post { background: linear-gradient(180deg, #e64980, #c2255c); color: #fff !important; font-size: 18px; font-weight: 900; letter-spacing: 1px; border-radius: 999px; padding: 15px 26px; border: 3px solid #fff; box-shadow: 0 8px 22px rgba(194,37,92,.55); transform: translateY(-12px); }
+.bottom-nav { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid #e9ecef; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: center; padding: 8px 2px calc(8px + env(safe-area-inset-bottom)); z-index: 10; }
+.nav-item { padding: 10px 1px; color: #495057; font-weight: 600; font-size: 14px; text-align: center; white-space: nowrap; }
+.nav-item.active { color: #c2255c; font-weight: 800; }
+.nav-post { background: linear-gradient(180deg, #e64980, #c2255c); color: #fff !important; font-size: 15px; font-weight: 900; letter-spacing: 0; border-radius: 999px; padding: 14px 2px; border: 3px solid #fff; box-shadow: 0 8px 22px rgba(194,37,92,.55); transform: translateY(-12px); text-align: center; white-space: nowrap; }
 .nav-post:active { transform: translateY(-9px) scale(.97); }
 .bottom-nav { padding-top: 14px; }
 .toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); background: #212529; color: #fff; font-weight: 700; font-size: 16px; padding: 12px 22px; border-radius: 999px; box-shadow: 0 8px 24px rgba(0,0,0,.3); z-index: 50; white-space: nowrap; animation: toast-in .18s ease-out; }
