@@ -36,6 +36,10 @@ export interface ImportCandidate {
   adminOnly?: boolean;
   /** 解析依據的標題行（僅供後台預覽修正，不寫入資料庫） */
   headerHint: string;
+  /** 整理格式的文章標題（如「第1篇｜中山選課心得 & 推薦」），儲存時當來源標籤 */
+  sourceLabel?: string;
+  /** 整理格式內含的原文連結；「查看 Dcard 原文」沒附連結時留空，不捏造 */
+  sourceUrl?: string;
   /** 該門課的評價內文段落（標題與分數之後、下一門課之前）；
    *  只存入管理員私人集合，前台不顯示。可能為空字串。 */
   text: string;
@@ -71,7 +75,7 @@ export function normalizeText(text: string): string {
     .replace(/【/g, "[")
     .replace(/】/g, "]")
     .replace(/＋/g, "+")
-    .replace(/－/g, "-")
+    .replace(/[－−]/g, "-")
     .replace(/\r\n?/g, "\n");
 }
 
@@ -871,6 +875,645 @@ function parseGenericArticle(text: string): ImportCandidate[] {
   return out;
 }
 
+/**
+ * 整理格式（多篇 Dcard 心得彙整，如 Chu 2027-01-02 貼的 100 篇整理）：
+ * 文章標題行「第N篇｜標題」或「N. 標題」當來源標籤，「查看 Dcard 原文」
+ * 有連結才帶 sourceUrl、沒連結留空不捏造；逐課索引行逐行拆候選：
+ * 「- 管理學（林豪傑，113-2，A+，5/5）：心得」
+ * 「- 海洋休閒活動概論／羅凱暘｜2學分｜A+｜涼4、甜3/5」
+ * 「- 計算機組織 施信毓｜113-2｜A+｜推薦5/5」
+ * 分數寫法：甜涼料推/推薦/內容/實用(→料)/知識(→料)/給分(→甜)/
+ * 難度・硬(反向涼=6-難度)/主觀總評90/100(→推)/用心・喜好・推薦星(→推，>5截5)/
+ * 10分制自動除2（寫明 /10、整段尾巴 /10、或無分母 >5 視為 10 分制）。
+ * 同一篇同課同老師（敘述段與逐課索引重複出現）合併成一筆，補齊分數與內文。
+ */
+
+interface CompiledScores {
+  scores: Record<ScoreField, number | null>;
+  conversions: string[];
+  found: boolean;
+}
+
+const fmtConv = (v: number) => v.toFixed(2).replace(/\.?0+$/, "");
+
+function compiledScoreField(label: string): { field: ScoreField; reverse: boolean } {
+  if (label === "給分" || label.startsWith("甜")) return { field: "sweet", reverse: false };
+  if (label === "難度" || label.startsWith("硬") || label.startsWith("涼")) {
+    return { field: "cool", reverse: label === "難度" || label.startsWith("硬") };
+  }
+  if (["內容", "料", "實用", "扎實", "知識"].some((k) => label.startsWith(k))) {
+    return { field: "content", reverse: false };
+  }
+  return { field: "push", reverse: false };
+}
+
+/** 從一段 metadata 文字（括號內容或｜分隔段）擷取整理格式分數。 */
+function parseCompiledScores(meta: string): CompiledScores {
+  const scores: Record<ScoreField, number | null> = { sweet: null, cool: null, push: null, content: null };
+  const conversions: string[] = [];
+  let found = false;
+  const set = (field: ScoreField, value: number | null, conversion?: string) => {
+    if (value == null) return;
+    found = true;
+    if (scores[field] == null) {
+      scores[field] = value;
+      if (conversion) conversions.push(conversion);
+    }
+  };
+  let rest = meta;
+  // 主觀總評90/100、總評90 → 推（/20）；寫明分母等比例換算
+  rest = rest.replace(
+    /(?:主觀總評|總評|綜評)\s*[:：]?\s*(-?\d+(?:\.\d+)?)\s*(?:\/\s*(100|10|5)(?!\d))?/g,
+    (_m, num: string, den?: string) => {
+      const raw = parseFloat(num);
+      const d = den ? parseInt(den, 10) : raw > 10 ? 100 : raw > 5 ? 10 : 5;
+      const value = clampScore(Math.min(5, Math.max(0, (raw / d) * 5)));
+      set("push", value, d !== 5 ? `推 原文總評 ${num}/${d} → 換算 ${value != null ? fmtConv(value) : ""}` : undefined);
+      return " ";
+    });
+  // 用心5星、喜好15星、推薦6星、推薦五星好評 → 推，超過 5 截 5 並標示
+  const CN_NUM: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7 };
+  rest = rest.replace(
+    /(用心|喜好|推薦|推)\s*[:：]?\s*(-?\d+(?:\.\d+)?|[一二三四五六七])\s*星/g,
+    (_m, label: string, num: string) => {
+      const raw = CN_NUM[num] ?? parseFloat(num);
+      const value = clampScore(Math.min(5, Math.max(0, raw)));
+      set("push", value,
+        raw > 5 ? `推 原文${label}${num}星 → 超過5分制截為 5` : undefined);
+      return " ";
+    });
+  // 甜涼均5、涼甜4、推薦/甜4.5：兩個標籤共用一個分數
+  rest = rest.replace(
+    /(甜涼|涼甜|推薦\/甜|推\/甜)\s*(?:均|都)?\s*[:：]?\s*(-?\d+(?:\.\d+)?)\s*(?:\/\s*(100|10|5)(?!\d))?/g,
+    (_m, label: string, num: string, den?: string) => {
+      const raw = parseFloat(num);
+      const d = den ? parseInt(den, 10) : raw > 5 && raw <= 10 ? 10 : 5;
+      const value = clampScore(Math.min(5, Math.max(0, (raw / d) * 5)));
+      const conv = d !== 5 ? `原文${label} ${num}/${d} → 換算 ${value != null ? fmtConv(value) : ""}` : undefined;
+      if (label.includes("甜")) set("sweet", value, conv ? `甜 ${conv}` : undefined);
+      if (label.includes("涼")) set("cool", value, conv ? `涼 ${conv}` : undefined);
+      if (label.startsWith("推薦") || label.startsWith("推")) set("push", value, conv ? `推 ${conv}` : undefined);
+      return " ";
+    });
+  // 一般標籤分數：甜4、涼4/5、料5/10、給分4.75、難度1、實用3、推薦4.5
+  const labelRe =
+    /(推薦程度|推薦指數|推薦分數|推薦度|推薦|甜度|涼度|輕鬆度|內容|料度|實用度|實用|扎實度|扎實|知識|給分|難度|硬度|硬|甜|涼|料|推)\s*(?:約|是|為)?\s*[:：]?\s*(-?\d+(?:\.\d+)?)\s*(?:\/\s*(100|10|5)(?!\d)|(分|顆星|星))?/g;
+  const hits = [...rest.matchAll(labelRe)];
+  // 整段尾巴寫 /10（如「涼10、甜10、料5/10」）→ 全段都是 10 分制，自動除 2
+  const segmentDen10 = hits.length >= 2 &&
+    hits[hits.length - 1][3] === "10" &&
+    hits.slice(0, -1).every((h) => !h[3]);
+  for (const h of hits) {
+    const { field, reverse } = compiledScoreField(h[1]);
+    const raw = parseFloat(h[2]);
+    let scaled: number;
+    let conv: string | undefined;
+    if (h[3]) {
+      const d = parseInt(h[3], 10);
+      scaled = (raw / d) * 5;
+      if (d !== 5) conv = `${FIELD_LABEL[field]} 原文${h[1]} ${h[2]}/${d} → 換算 ${fmtConv(Math.min(5, Math.max(0, reverse ? 6 - scaled : scaled)))}`;
+      else if (raw > 5) conv = `${FIELD_LABEL[field]} 原文${h[1]} ${h[2]}/5 → 超過5分制截為 ${reverse ? 1 : 5}`;
+    } else if (segmentDen10) {
+      scaled = raw / 2;
+      conv = `${FIELD_LABEL[field]} 原文${h[1]} ${h[2]}（整段10分制）→ 換算 ${fmtConv(Math.min(5, Math.max(0, reverse ? 6 - scaled : scaled)))}`;
+    } else if (raw > 5 && raw <= 10) {
+      scaled = raw / 2;
+      conv = `${FIELD_LABEL[field]} 原文${h[1]} ${h[2]}（10分制）→ 換算 ${fmtConv(reverse ? 6 - scaled : scaled)}`;
+    } else if (raw > 10 && raw <= 100) {
+      scaled = (raw / 100) * 5;
+      conv = `${FIELD_LABEL[field]} 原文${h[1]} ${h[2]}（100分制）→ 換算 ${fmtConv(reverse ? 6 - scaled : scaled)}`;
+    } else {
+      scaled = raw;
+    }
+    if (reverse) {
+      const value = clampScore(Math.min(5, Math.max(0, 6 - scaled)));
+      set(field, value, conv ?? `${FIELD_LABEL[field]} 原文${h[1]} ${h[2]} → 反向換算 ${value != null ? fmtConv(value) : ""}`);
+    } else {
+      const value = clampScore(Math.min(5, Math.max(0, scaled)));
+      set(field, value, conv ?? (raw < 0 ? `${FIELD_LABEL[field]} 原文${h[1]} ${h[2]} → 截為 0` : undefined));
+    }
+  }
+  rest = rest.replace(labelRe, " ");
+  // 無標籤裸分數（括號/段落裡的 5/5、4.5/5、9/10、90/100）視為推分
+  if (scores.push == null) {
+    const bare = rest.match(/(?:^|[\s,，;；、|])(-?\d+(?:\.\d+)?)\s*\/\s*(100|10|5)(?!\d)/);
+    if (bare) {
+      const raw = parseFloat(bare[1]);
+      const d = parseInt(bare[2], 10);
+      const value = clampScore(Math.min(5, Math.max(0, (raw / d) * 5)));
+      set("push", value,
+        d !== 5 ? `推 原文 ${bare[1]}/${d} → 換算 ${value != null ? fmtConv(value) : ""}`
+        : raw > 5 ? `推 原文 ${bare[1]}/5 → 超過5分制截為 5` : undefined);
+    }
+  }
+  return { scores, conversions, found };
+}
+
+interface CompiledMeta {
+  teacher: string;
+  semesters: string[];
+  grades: string[];
+  scores: Record<ScoreField, number | null>;
+  conversions: string[];
+  hasMeta: boolean;
+}
+
+const SEMESTER_TOKEN_RE = /^(1\d{2})-([123])$/;
+function parseSemesterToken(tok: string): string[] {
+  const out: string[] = [];
+  for (const part of tok.split(/\s*(?:&|、|,|，)\s*/)) {
+    const p = part.trim();
+    const m = p.match(SEMESTER_TOKEN_RE) ?? p.match(/^(1\d{2})([上下])$/);
+    if (m) out.push(`${m[1]}${m[2] === "上" ? "1" : m[2] === "下" ? "2" : m[2]}`);
+    else if (/^1\d{2}[123]$/.test(p)) out.push(p);
+  }
+  return out;
+}
+
+function cleanTeacherToken(tok: string): string {
+  return tok
+    .replace(/等.*$/, "")
+    .replace(/….*$/, "")
+    .split(/[,、]/)
+    .map((t) => t.trim().replace(/(老師|教授)$/, ""))
+    .filter(Boolean)
+    .join("、");
+}
+
+const NON_TEACHER_WORDS = new Set([
+  "高級", "中高級", "中級", "初級", "全英", "英文", "中文", "線上", "遠距", "碩班", "大學部",
+]);
+function isTeacherToken(tok: string): boolean {
+  const t = tok.replace(/等.*$/, "").replace(/….*$/, "").trim();
+  if (!t || t.length > 30 || NON_TEACHER_WORDS.has(t)) return false;
+  if (/(老師|教授)$/.test(t) && /^[\u4e00-\u9fff、]{1,20}(老師|教授)$/.test(t)) return true;
+  return t.split(/[,、]/).every((p) => /^[\u4e00-\u9fff]{2,4}$/.test(p.trim()) ||
+    /^[A-Za-z][A-Za-z .'-]{1,20}$/.test(p.trim()));
+}
+
+/** 解析括號/段落 metadata tokens：老師、學期、成績、分數、學分、分類。 */
+function parseCompiledMeta(parts: string[]): CompiledMeta {
+  const meta: CompiledMeta = {
+    teacher: "", semesters: [], grades: [],
+    scores: { sweet: null, cool: null, push: null, content: null },
+    conversions: [], hasMeta: false,
+  };
+  const mergeScores = (s: CompiledScores) => {
+    if (s.found) meta.hasMeta = true;
+    for (const f of ["sweet", "cool", "push", "content"] as ScoreField[]) {
+      if (meta.scores[f] == null && s.scores[f] != null) meta.scores[f] = s.scores[f];
+    }
+    meta.conversions.push(...s.conversions);
+  };
+  for (const rawPart of parts) {
+    const part = rawPart.trim();
+    if (!part) continue;
+    if (/^查找詞/.test(part)) continue;
+    if (/^\d+(?:\.\d+)?\s*學分$/.test(part)) { meta.hasMeta = true; continue; }
+    if (/^(未公開等第|未給等第|等第未公開)$/.test(part)) { meta.hasMeta = true; continue; }
+    const sems = parseSemesterToken(part);
+    if (sems.length && /^[\d\-上下&、,，\s]+$/.test(part)) {
+      meta.semesters.push(...sems); meta.hasMeta = true; continue;
+    }
+    // 成績：A+、A-/A+（兩門/兩學期）、成績A+、棄選
+    const gradePart = part.replace(/^(?:修課成績|成績)\s*[:：]?\s*/, "");
+    if (/^[A-F][+-]?(?:\/[A-F][+-]?)*$/.test(gradePart) || gradePart === "棄選") {
+      meta.grades.push(...gradePart.split("/").map((g) => normalizeGrade(g) ?? g));
+      meta.hasMeta = true; continue;
+    }
+    // 學期寫在 token 開頭後接其他資訊（如「113-2，A+」已在上層切開；此處處理「114-2 A+」）
+    const semPrefix = part.match(/^(1\d{2}-[123]|1\d{2}[上下])\s+(.+)$/);
+    if (semPrefix) {
+      meta.semesters.push(...parseSemesterToken(semPrefix[1]));
+      meta.hasMeta = true;
+      const sub = parseCompiledMeta([semPrefix[2]]);
+      if (sub.teacher && !meta.teacher) meta.teacher = sub.teacher;
+      meta.grades.push(...sub.grades);
+      mergeScores({ scores: sub.scores, conversions: sub.conversions, found: sub.hasMeta });
+      continue;
+    }
+    const scored = parseCompiledScores(part);
+    if (scored.found) { mergeScores(scored); continue; }
+    if (!meta.teacher && isTeacherToken(part)) {
+      meta.teacher = cleanTeacherToken(part);
+      meta.hasMeta = true;
+      continue;
+    }
+    // 分類段（跨院(文)、向度一、政經系、資工系、跨院(工)…）不當老師也不當課名
+    if (/^(跨院|博雅|通識|向度|系必修|系選修|必修|選修|體育|服學|服務學習|研究所|大學部)/.test(part) ||
+        /(系|學院|學程|碩班|碩|研)$/.test(part) && part.length <= 12) {
+      meta.hasMeta = true; continue;
+    }
+  }
+  return meta;
+}
+
+const COMPILED_CATEGORY_PREFIX_RE =
+  /^(?:\((?:跨院[^)]*|博雅[^)]*|向度[^)]*|醫|文|工|管|社|理|海|EAP|ESP|同學分享)\)\s*|跨院選修\([^)]*\)\s*|博雅向度[一二三四五六]\s*|向度[一二三四五六]\s*[-:：]?\s*|跨院(?:ESP|EAP)?\s*[-:：]?\s*|博雅\s*[-:：]?\s*|通識\s*[-:：]?\s*|\(?系必修\)?\s*|\(?系選修\)?\s*|電機系\s+|電機碩\s+|資工碩\s+|資工系\s+|通訊碩\s+|管院碩\s+|課名\s*[:：]\s*)/;
+
+/** 清理整理格式課名：去分類前綴、向度括號、開頭標籤括號。 */
+function cleanCompiledCourseName(name: string): string {
+  let n = name.trim();
+  n = n.replace(/^\[[^\]]{1,20}\]\s*/, "");
+  n = n.replace(/^(醫學跨院|跨院|博雅|通識|系必修|系選修|體育|服學|服務學習)[:：]\s*/, "");
+  for (let i = 0; i < 3; i++) {
+    const stripped = n.replace(COMPILED_CATEGORY_PREFIX_RE, "").trim();
+    if (stripped === n) break;
+    n = stripped;
+  }
+  n = n.replace(/\((?:向度[一二三四五六]|博雅向度[一二三四五六])\)\s*$/, "").trim();
+  n = n.replace(/\s+/g, " ").trim();
+  return n;
+}
+
+/** 從標題段拆課名/老師：課名/老師、課名 老師、課名-老師、課名（碩）老師。 */
+function splitCompiledHead(head: string): { courseName: string; teacher: string } {
+  let h = head.trim().replace(/^[-•·]\s*/, "");
+  // 學期前綴：「113-2 管理學 林豪傑」學期在 parseCompiledMeta 另行擷取，這裡先拿掉
+  h = h.replace(/^1\d{2}-[123]\s+/, "").replace(/^1\d{2}[上下]\s+/, "");
+  // 分類/課名以 / 分隔三段：「跨院選修(通)/創意設計方法/張淑美」「博雅向度二/生命教育/楊婉儀」
+  const slashParts = h.split("/").map((x) => x.trim()).filter(Boolean);
+  if (slashParts.length >= 3 && isTeacherToken(slashParts[slashParts.length - 1])) {
+    const teacher = cleanTeacherToken(slashParts[slashParts.length - 1]);
+    const courseParts = slashParts.slice(0, -1);
+    if (/^(跨院|博雅|通識|向度|系必修|系選修|體育|服學|服務學習)/.test(courseParts[0])) {
+      courseParts.shift();
+    }
+    return { courseName: cleanCompiledCourseName(courseParts.join("/")), teacher };
+  }
+  if (slashParts.length === 2 && isTeacherToken(slashParts[1])) {
+    return {
+      courseName: cleanCompiledCourseName(slashParts[0]),
+      teacher: cleanTeacherToken(slashParts[1]),
+    };
+  }
+  // 「資產管理運作實務 (碩)封之遠」「深度學習（碩）楊惠芳」
+  const parenTeacher = h.match(/^(.+?)\s*\((?:碩|研|英)\)\s*([\u4e00-\u9fff]{2,4})$/);
+  if (parenTeacher) {
+    return { courseName: cleanCompiledCourseName(parenTeacher[1]), teacher: parenTeacher[2] };
+  }
+  // 「體適能-許秀桃」「中文（陳明聖）」已在括號路徑處理；此處連字號老師
+  const dashTeacher = h.match(/^(.{2,30}?)-([\u4e00-\u9fff]{2,4})$/);
+  if (dashTeacher && !/^\d+$/.test(dashTeacher[1])) {
+    return { courseName: cleanCompiledCourseName(dashTeacher[1]), teacher: dashTeacher[2] };
+  }
+  // 課名尾巴程度括號（高級/中級/全英）不是老師
+  const levelTail = h.match(/^(.+?)\((高級|中高級|中級|初級|全英)\)$/);
+  if (levelTail) return { courseName: cleanCompiledCourseName(h), teacher: "" };
+  const guess = guessCourseTeacher(h);
+  return {
+    courseName: cleanCompiledCourseName(guess.courseName || h),
+    teacher: NON_TEACHER_WORDS.has(guess.teacher) ? "" : guess.teacher,
+  };
+}
+
+interface CompiledLineResult {
+  candidates: ImportCandidate[];
+  /** 是否為逐課索引行（｜分隔或括號 metadata），供格式偵測計數 */
+  isIndex: boolean;
+}
+
+function buildCompiledCandidate(input: {
+  courseName: string; teacher: string; meta: CompiledMeta; text: string;
+  headerHint: string; sourceLabel?: string; sourceUrl?: string;
+}): ImportCandidate[] {
+  const { meta } = input;
+  const semesters = meta.semesters.length ? [...new Set(meta.semesters)] : [undefined];
+  // 兩學期兩成績（112-1 & 112-2、A+ / A+）逐一配對展開
+  return semesters.map((semester, i) => {
+    const scores = { ...meta.scores };
+    let pushAuto = false;
+    const conversions = [...meta.conversions];
+    if (scores.push == null) {
+      const auto = computeAutoPush(scores.sweet, scores.cool, scores.content);
+      if (auto != null) {
+        scores.push = auto; pushAuto = true;
+        const used = (["sweet", "cool", "content"] as ScoreField[])
+          .filter((f) => scores[f] != null).map((f) => FIELD_LABEL[f]).join("");
+        conversions.push(`推 原文未寫 → 系統以${used}平均計算 ${auto}`);
+      }
+    }
+    const hasScore = Object.values(scores).some((v) => v != null);
+    const warnings: string[] = [];
+    if (!input.teacher) warnings.push("未辨識到老師，請確認");
+    else if (/^[\u4e00-\u9fff](、[\u4e00-\u9fff])*$/.test(input.teacher)) {
+      warnings.push("文章只寫老師姓氏，請確認對應課程的老師全名");
+    }
+    if (hasScore) {
+      const missing = (["sweet", "cool", "push"] as ScoreField[])
+        .filter((f) => scores[f] == null).map((f) => FIELD_LABEL[f]);
+      if (missing.length) warnings.push(`缺${missing.join("、")}分數`);
+    }
+    return {
+      courseName: input.courseName,
+      teacher: input.teacher,
+      ...scores,
+      ...(semester ? { semester } : {}),
+      ...(meta.grades[i] ?? meta.grades[0] ? { grade: meta.grades[i] ?? meta.grades[0] } : {}),
+      text: input.text.trim().slice(0, 8000),
+      confidence: input.teacher && hasScore ? 0.92 : input.teacher || hasScore ? 0.85 : 0.75,
+      warnings,
+      ...(conversions.length ? { scoreConversions: conversions } : {}),
+      ...(pushAuto ? { pushAuto } : {}),
+      headerHint: input.headerHint,
+      ...(input.sourceLabel ? { sourceLabel: input.sourceLabel } : {}),
+      ...(input.sourceUrl ? { sourceUrl: input.sourceUrl } : {}),
+    };
+  });
+}
+
+/** 解析一條逐課行（已去掉開頭「- 」）；不符合回傳空陣列。 */
+function parseCompiledLine(
+  line: string, sourceLabel?: string, sourceUrl?: string
+): CompiledLineResult {
+  const empty: CompiledLineResult = { candidates: [], isIndex: false };
+  const raw = line.trim();
+  if (!raw || raw.length < 3) return empty;
+  if (/^B\d+\b/.test(raw) || /^查找詞/.test(raw) || /^查看\s*Dcard\s*原文/.test(raw)) return empty;
+  if (/^(這篇|原文|留言|補充|注意|提醒|建議|總結|結論)/.test(raw)) return empty;
+
+  // ｜分隔索引行：「課名/老師｜學期｜成績｜分數｜查找詞：…」
+  if (raw.includes("|") || raw.includes("｜")) {
+    const segments = raw.split(/[|｜]/).map((s) => s.trim()).filter(Boolean);
+    if (segments.length < 2) return empty;
+    const head = segments[0];
+    // 第一段也可能含括號 metadata 或學期前綴
+    const headMeta = parseCompiledMeta(
+      [head.match(/^(1\d{2}-[123]|1\d{2}[上下])\s+/)?.[1] ?? ""].filter(Boolean));
+    const meta = parseCompiledMeta(segments.slice(1));
+    meta.semesters.unshift(...headMeta.semesters);
+    // 分數也可能寫在第一段尾巴（課名 老師 推薦5/5｜…）
+    const headScores = parseCompiledScores(head);
+    if (headScores.found) {
+      for (const f of ["sweet", "cool", "push", "content"] as ScoreField[]) {
+        if (meta.scores[f] == null && headScores.scores[f] != null) meta.scores[f] = headScores.scores[f];
+      }
+      meta.conversions.push(...headScores.conversions);
+      meta.hasMeta = true;
+    }
+    if (!meta.hasMeta) return empty;
+    const cleanHead = head
+      .replace(/(推薦程度|推薦|甜度|涼度|內容|實用|給分|難度|主觀總評|總評|用心|喜好|甜|涼|料|推)\s*[:：]?\s*-?\d+(?:\.\d+)?\s*(?:\/\s*(?:100|10|5)|分|星)?/g, "")
+      .trim();
+    const { courseName, teacher } = splitCompiledHead(cleanHead);
+    if (!courseName || courseName.length > 45 || /[。，！？；]/.test(courseName)) return empty;
+    return {
+      isIndex: true,
+      candidates: buildCompiledCandidate({
+        courseName, teacher: meta.teacher || teacher, meta, text: "",
+        headerHint: raw, sourceLabel, sourceUrl,
+      }),
+    };
+  }
+
+  // 括號 metadata 行：「課名（老師，學期，成績，分數）：心得」
+  // 找最後一個含 metadata（老師/學期/成績/分數）的括號組；課名自身的（中級）（二）保留
+  const parenGroups = [...raw.matchAll(/\(([^()]*)\)/g)];
+  for (let gi = parenGroups.length - 1; gi >= 0; gi--) {
+    const g = parenGroups[gi];
+    const inner = g[1].trim();
+    if (!inner || inner.length > 60) continue;
+    const parts = inner.split(/[,，;；]/).map((s) => s.trim()).filter(Boolean);
+    const meta = parseCompiledMeta(parts);
+    const looksMeta = (meta.hasMeta &&
+      (parts.length >= 2 || meta.grades.length > 0 || meta.semesters.length > 0 ||
+       Object.values(meta.scores).some((v) => v != null) ||
+       (meta.teacher !== "" && /^[：:。]/.test(raw.slice((g.index ?? 0) + g[0].length).trim())))) ||
+      (NON_TEACHER_WORDS.has(inner) &&
+       parseCompiledScores(raw.slice((g.index ?? 0) + g[0].length).slice(0, 60)).found);
+    if (!looksMeta) continue;
+    let head = raw.slice(0, g.index).trim();
+    const semPrefix = head.match(/^(1\d{2}-[123]|1\d{2}[上下])\s+(.+)$/);
+    if (semPrefix) {
+      meta.semesters.unshift(...parseSemesterToken(semPrefix[1]));
+      head = semPrefix[2].trim();
+    }
+    if (!head || head.length > 50 || /[。，！？；]/.test(head)) continue;
+    const after = raw.slice((g.index ?? 0) + g[0].length).trim()
+      .replace(/^[：:。]\s*/, "");
+    // 程度括號（高級/中級/全英）是課名一部分，不是老師
+    const headWithLevel = NON_TEACHER_WORDS.has(inner) ? `${head}(${inner})` : head;
+    // 分數寫在冒號後心得開頭：「商務領導英語（高級）：甜約4.5/5、涼約2.5/5」
+    if (!Object.values(meta.scores).some((v) => v != null)) {
+      const afterScores = parseCompiledScores(after.slice(0, 60));
+      if (afterScores.found) {
+        meta.scores = afterScores.scores;
+        meta.conversions.push(...afterScores.conversions);
+        meta.hasMeta = true;
+      }
+    }
+    const { courseName, teacher } = splitCompiledHead(headWithLevel);
+    if (!courseName || courseName.length > 45) continue;
+    // 同老師多課名以、分隔：「微生物與癌症、認識病毒（王文宏，A+）心得」
+    const courseNames = courseName.split("、").map((s) => s.trim()).filter(Boolean);
+    const expandable = courseNames.length > 1 &&
+      courseNames.every((n) => n.length >= 3 && n.length <= 25 && !/(老師|教授|推薦|甜|涼)/.test(n));
+    const names = expandable ? courseNames : [courseName];
+    const candidates = names.flatMap((name, ni) => {
+      const m2: CompiledMeta = expandable && meta.grades.length === names.length
+        ? { ...meta, grades: [meta.grades[ni]] } : meta;
+      return buildCompiledCandidate({
+        courseName: cleanCompiledCourseName(name),
+        teacher: meta.teacher || teacher, meta: m2, text: after,
+        headerHint: raw, sourceLabel, sourceUrl,
+      });
+    });
+    return { candidates, isIndex: true };
+  }
+
+  // 無括號無｜：課名 老師 + 分數/成績寫在行內，冒號後為心得
+  // 「公民生活與保險 唐俊華 涼3/5、知識5/5：心得」
+  const colonIdx = raw.search(/[：:]/);
+  const headPart = colonIdx > 0 ? raw.slice(0, colonIdx) : raw;
+  const scored = parseCompiledScores(headPart);
+  const gradeMatch = headPart.match(/(?:^|[\s,，])([A-F][+-]?)(?=$|[\s,，])/);
+  if ((scored.found || gradeMatch) && headPart.length <= 60 && !/[。，！？；]/.test(headPart)) {
+    const meta = parseCompiledMeta([]);
+    meta.scores = scored.scores;
+    meta.conversions = scored.conversions;
+    meta.hasMeta = true;
+    if (gradeMatch) meta.grades.push(normalizeGrade(gradeMatch[1]) ?? gradeMatch[1]);
+    const sem = headPart.match(/(1\d{2}-[123]|1\d{2}[上下])/);
+    if (sem) meta.semesters.push(...parseSemesterToken(sem[1]));
+    const cleanHead = headPart
+      .replace(/(推薦程度|推薦|甜度|涼度|內容|實用|扎實|知識|給分|難度|硬|主觀總評|總評|用心|喜好|甜|涼|料|推)\s*[:：]?\s*-?\d+(?:\.\d+)?\s*(?:\/\s*(?:100|10|5)|分|星)?/g, "")
+      .replace(/(?:^|[\s,，])[A-F][+-]?(?=$|[\s,，])/g, " ")
+      .replace(/1\d{2}-[123]|1\d{2}[上下]/g, " ")
+      .replace(/[,，、]+/g, " ")
+      .trim();
+    const { courseName, teacher } = splitCompiledHead(cleanHead);
+    if (courseName && courseName.length <= 45 && teacher) {
+      return {
+        isIndex: true,
+        candidates: buildCompiledCandidate({
+          courseName, teacher, meta,
+          text: colonIdx > 0 ? raw.slice(colonIdx + 1).trim() : "",
+          headerHint: raw, sourceLabel, sourceUrl,
+        }),
+      };
+    }
+  }
+  return empty;
+}
+
+/** 一條 bullet 可能含多門課以；或。分隔，每段各自是括號 metadata 行時逐段拆。 */
+function parseCompiledBullet(
+  line: string, sourceLabel?: string, sourceUrl?: string
+): CompiledLineResult {
+  const single = parseCompiledLine(line, sourceLabel, sourceUrl);
+  const clauses = line.split(/[；。]/).map((s) => s.trim()).filter((s) => s.length >= 4);
+  if (clauses.length < 2) return single;
+  const clauseResults = clauses.map((c) => parseCompiledLine(c, sourceLabel, sourceUrl));
+  const withCandidates = clauseResults.filter((r) => r.candidates.length > 0);
+  // 至少兩段各自成課、且比整行解析出更多門，才用分段結果（心得句子不會被誤拆）
+  if (withCandidates.length >= 2 &&
+      withCandidates.reduce((n, r) => n + r.candidates.length, 0) > single.candidates.length) {
+    return {
+      isIndex: true,
+      candidates: withCandidates.flatMap((r) => r.candidates),
+    };
+  }
+  return single;
+}
+
+const COMPILED_ARTICLE_RE = /^第\s*(\d{1,3})\s*篇\s*[｜|]\s*(.+)$/;
+const COMPILED_NUMBERED_ARTICLE_RE = /^(\d{1,3})[.、]\s+(.+)$/;
+const COMPILED_SKIP_SECTION_RE =
+  /^(使用方式|閱讀說明|跨篇快速查找|留言彙整|補充\s*B|範圍限制|化學系值得關注|注意評價分歧|許多篇提及的課程)/;
+
+/**
+ * 整理格式整篇解析。偵測到足夠逐課索引行才回傳，否則回傳 null 交舊解析器，
+ * 避免改壞既有格式。數百行逐行處理，效能線性。
+ */
+function parseCompiledArticle(text: string): ImportCandidate[] | null {
+  const lines = text.split("\n");
+  let sourceLabel: string | undefined;
+  let sourceUrl: string | undefined;
+  let inDetail = false;
+  let skipSection = false;
+  let indexLineCount = 0;
+  let articleHeadingCount = 0;
+  const rawCandidates: ImportCandidate[] = [];
+  const detailTexts: { label?: string; courseName: string; text: string }[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    if (COMPILED_SKIP_SECTION_RE.test(line)) { skipSection = true; continue; }
+    const article = line.match(COMPILED_ARTICLE_RE);
+    if (article) {
+      sourceLabel = `第${article[1]}篇｜${article[2].trim()}`;
+      sourceUrl = undefined;
+      inDetail = false; skipSection = false;
+      articleHeadingCount++;
+      continue;
+    }
+    if (/^補充\s*A/.test(line) || /^第[一二三四五六七八九十]+輪/.test(line)) {
+      skipSection = false; inDetail = false;
+      continue;
+    }
+    if (/^重要細節/.test(line)) { inDetail = true; continue; }
+    if (/^擴大搜尋增補/.test(line)) { skipSection = false; continue; }
+    // 查看 Dcard 原文：有 markdown/裸連結才帶 sourceUrl，沒有就留空不捏造
+    if (/查看\s*Dcard\s*原文/.test(line)) {
+      const url = line.match(/https?:\/\/[^\s<>"')]+/)?.[0]?.replace(/[，。；、]+$/, "");
+      sourceUrl = url || undefined;
+      continue;
+    }
+    // 編號文章標題：「1. 中山選課心得 & 推薦」下一非空行是查看原文或新段落
+    const numbered = !line.startsWith("-") && line.match(COMPILED_NUMBERED_ARTICLE_RE);
+    if (numbered && line.length <= 60 && !/[。，；]/.test(numbered[2])) {
+      const next = lines.slice(i + 1, i + 4).map((l) => l.trim()).find(Boolean) ?? "";
+      if (/查看\s*Dcard\s*原文/.test(next) || numbered[2].length <= 40) {
+        // 編號課程行（下一行是分數/心得）不當文章標題：標題通常含心得/推薦/請益等詞
+        if (/(心得|推薦|請益|分享|選課|課程|修課|涼課|甜課|大補帖|三部曲|經驗|指南|問題|詢問|看法|大禮包|避雷|好課|雷課|書|Part|part)/.test(numbered[2])) {
+          sourceLabel = `${numbered[1]}. ${numbered[2].trim()}`;
+          sourceUrl = undefined;
+          inDetail = false; skipSection = false;
+          articleHeadingCount++;
+          continue;
+        }
+      }
+    }
+    if (skipSection) continue;
+    const bullet = line.match(/^[-•·]\s*(.+)$/);
+    if (inDetail) {
+      // 重要細節段：不新增候選（避免與逐課索引重複），內文併回同篇同課候選
+      if (bullet) {
+        const detail = bullet[1];
+        const nameMatch = detail.match(/^(.{2,30}?)(?:\([^)]*\))?\s*[：:]/);
+        if (nameMatch) {
+          detailTexts.push({
+            label: sourceLabel,
+            courseName: cleanCompiledCourseName(nameMatch[1]),
+            text: detail,
+          });
+        }
+      }
+      continue;
+    }
+    if (!bullet) continue;
+    const result = parseCompiledBullet(bullet[1], sourceLabel, sourceUrl);
+    if (result.candidates.length) {
+      if (result.isIndex) indexLineCount++;
+      rawCandidates.push(...result.candidates);
+    }
+  }
+
+  // 偵測門檻：至少 3 條索引行，或有文章標題且至少 2 門，或單條完整索引行
+  const isCompiled = indexLineCount >= 3 ||
+    (articleHeadingCount >= 1 && rawCandidates.length >= 2) ||
+    (indexLineCount >= 1 && rawCandidates.length >= 1 && lines.filter((l) => l.trim()).length <= 3);
+  if (!isCompiled || !rawCandidates.length) return null;
+
+  // 同一篇同課同老師合併（敘述段與逐課索引重複）：補齊分數/學期/成績，內文取較長
+  const labelKey = (label?: string) =>
+    normKey((label ?? "").replace(/^第\d+篇[｜|]/, "").replace(/^\d+[.、]\s*/, ""));
+  const merged: ImportCandidate[] = [];
+  for (const c of rawCandidates) {
+    const existing = merged.find((m) =>
+      labelKey(m.sourceLabel) === labelKey(c.sourceLabel) &&
+      normKey(m.courseName) === normKey(c.courseName) &&
+      (!m.teacher || !c.teacher || normKey(m.teacher) === normKey(c.teacher)) &&
+      (!m.semester || !c.semester || m.semester === c.semester));
+    if (!existing) { merged.push({ ...c }); continue; }
+    if (c.sourceLabel?.startsWith("第") && !existing.sourceLabel?.startsWith("第")) {
+      existing.sourceLabel = c.sourceLabel;
+    }
+    if (!existing.teacher) existing.teacher = c.teacher;
+    if (!existing.semester) existing.semester = c.semester;
+    if (!existing.grade) existing.grade = c.grade;
+    if (!existing.sourceUrl) existing.sourceUrl = c.sourceUrl;
+    for (const f of ["sweet", "cool", "push", "content"] as ScoreField[]) {
+      if (existing[f] == null && c[f] != null) existing[f] = c[f];
+    }
+    if (c.text.length > existing.text.length) existing.text = c.text;
+    existing.scoreConversions = [
+      ...new Set([...(existing.scoreConversions ?? []), ...(c.scoreConversions ?? [])])];
+    if (!existing.scoreConversions.length) delete existing.scoreConversions;
+    existing.confidence = Math.max(existing.confidence, c.confidence);
+    existing.warnings = existing.warnings.filter((w) =>
+      !(w.startsWith("未辨識到老師") && existing.teacher) &&
+      !(w.startsWith("缺") && ["sweet", "cool", "push"].every((f) => existing[f as ScoreField] != null)));
+  }
+  // 重要細節內文併回
+  for (const d of detailTexts) {
+    const target = merged.find((m) =>
+      labelKey(m.sourceLabel) === labelKey(d.label) && normKey(m.courseName) === normKey(d.courseName));
+    if (target && !target.text.includes(d.text.slice(0, 20))) {
+      target.text = [target.text, d.text].filter(Boolean).join("\n").slice(0, 8000);
+    }
+  }
+  // 合併後推分仍缺但有分項 → 系統平均
+  for (const m of merged) {
+    if (m.push == null) {
+      const auto = computeAutoPush(m.sweet, m.cool, m.content);
+      if (auto != null) { m.push = auto; m.pushAuto = true; }
+    }
+  }
+  return merged;
+}
+
 export interface ImportDiagnostics {
   /** 通用切分找到的標題錨點數 */
   headerCount: number;
@@ -898,6 +1541,8 @@ export function diagnoseManualImport(raw: string): ImportDiagnostics {
 export function parseManualImport(raw: string): ImportCandidate[] {
   const text = normalizeText(raw ?? "");
   if (!text.trim()) return [];
+  const compiled = parseCompiledArticle(text);
+  if (compiled) return compiled;
   const slash = parseSlashArticle(text);
   if (slash) return slash;
   const moon = parseMoonArticle(text);

@@ -168,6 +168,8 @@ function normalizeDraft(x: Partial<Draft> | null | undefined): Draft {
     pushAuto: isAutoPush({ sweet: typeof x?.sweet === "number" ? x.sweet : null, cool: typeof x?.cool === "number" ? x.cool : null, content: typeof x?.content === "number" ? x.content : null, push: typeof x?.push === "number" ? x.push : null, pushAuto: x?.pushAuto }) && typeof x?.push === "number" ? true : undefined,
     grade: typeof x?.grade === "string" && x.grade ? x.grade : undefined,
     adminOnly: x?.adminOnly === true ? true : undefined,
+    sourceLabel: typeof x?.sourceLabel === "string" && x.sourceLabel ? x.sourceLabel : undefined,
+    sourceUrl: typeof x?.sourceUrl === "string" && x.sourceUrl ? x.sourceUrl : undefined,
   };
 }
 
@@ -314,6 +316,7 @@ const DraftCard = memo(function DraftCard({
         </b>
         <span className="small muted">信心 {Math.round(d.confidence * 100)}%{d.headerHint ? `・${d.headerHint}` : ""}</span>
       </div>
+      {d.sourceLabel && <p className="small muted">來源：{d.sourceLabel}{d.sourceUrl ? <>・<a href={d.sourceUrl} target="_blank" rel="noreferrer" style={{ color: "#c2255c" }}>原文連結</a></> : "（無原文連結）"}</p>}
       {d.warnings.map((w) => <p key={w} className="small" style={{ color: "#e67700" }}>⚠ {w}</p>)}
       {(d.scoreConversions ?? []).map((c) => (
         <p key={c} className="small muted">↔ {c}（網站統一 5 分制，可手動改下方分數）</p>
@@ -982,7 +985,7 @@ export default function ManualImport({
     return drafts.map((d) => {
       const key = externalScoreKey({
         courseId: d.courseId, courseName: d.courseName, teacher: d.teacher,
-        sourceUrl: sourceUrl.trim() || undefined,
+        sourceUrl: d.sourceUrl || sourceUrl.trim() || undefined,
         fingerprint: contentFingerprint(d),
       });
       const dup = existingKeys.has(key) || seen.has(key);
@@ -993,11 +996,22 @@ export default function ManualImport({
 
   const candidatesToDrafts = useCallback(async (candidates: ImportCandidate[]): Promise<Draft[]> => {
     const next: Draft[] = [];
+    // 整理格式一次數百筆、同課同老師重複多：對應結果快取，避免逐筆掃全目錄
+    const cache = new Map<string, { courseName: string; teacher: string; courseId: string | null }>();
     for (let i = 0; i < candidates.length; i++) {
-      // 目錄反查修正課名/老師拆分（如去掉「跨院」分類前綴）再對應
-      const c = refineCandidateWithCatalog(candidates[i], courseIndex);
-      next.push({ ...c, courseId: autoMatch(matchCourses(c, courseIndex), c.teacher, c.semester)?.id ?? null });
-      if (i % 4 === 3) await new Promise((r) => setTimeout(r, 0));
+      const orig = candidates[i];
+      const key = `${orig.courseName}|${orig.teacher}|${orig.semester ?? ""}`;
+      const hit = cache.get(key);
+      if (hit) {
+        next.push({ ...orig, courseName: hit.courseName, teacher: hit.teacher, courseId: hit.courseId });
+      } else {
+        // 目錄反查修正課名/老師拆分（如去掉「跨院」分類前綴）再對應
+        const c = refineCandidateWithCatalog(orig, courseIndex);
+        const courseId = autoMatch(matchCourses(c, courseIndex), c.teacher, c.semester)?.id ?? null;
+        cache.set(key, { courseName: c.courseName, teacher: c.teacher, courseId });
+        next.push({ ...c, courseId });
+      }
+      if (i % 20 === 19) await new Promise((r) => setTimeout(r, 0));
     }
     return next;
   }, [courseIndex]);
@@ -1188,7 +1202,12 @@ export default function ManualImport({
     }
     setSaveMessage({ ok: true, text: "儲存中…" });
     setBusy(true);
-    const r = await saveEntries(drafts.map((draft) => ({ draft, sourceUrl, sourceLabel, semester })));
+    const r = await saveEntries(drafts.map((draft) => ({
+      draft,
+      sourceUrl: draft.sourceUrl || sourceUrl,
+      sourceLabel: draft.sourceLabel || sourceLabel,
+      semester,
+    })));
     setBusy(false);
     if (r.validCount === 0) {
       setSaveMessage({ ok: false, text: "沒有可儲存的候選（需課名與至少一項分數或評價內文）。" });
@@ -1263,10 +1282,11 @@ export default function ManualImport({
       const article = queue[ai];
       const draftsOfArticle = await parseToDrafts(article.text);
       for (const d of draftsOfArticle) {
-        const key = externalScoreKey({ courseId: d.courseId, courseName: d.courseName, teacher: d.teacher, sourceUrl: article.sourceUrl || undefined, fingerprint: contentFingerprint(d) });
+        const effUrl = d.sourceUrl || article.sourceUrl;
+        const key = externalScoreKey({ courseId: d.courseId, courseName: d.courseName, teacher: d.teacher, sourceUrl: effUrl || undefined, fingerprint: contentFingerprint(d) });
         const duplicate = seen.has(key);
         seen.add(key);
-        all.push({ ...d, articleIndex: ai, sourceUrl: article.sourceUrl, sourceLabel: article.sourceLabel,
+        all.push({ ...d, articleIndex: ai, sourceUrl: effUrl, sourceLabel: d.sourceLabel || article.sourceLabel,
           semesterFallback: article.semester, duplicate,
           include: !duplicate && !(d.unresolvedScores?.length) });
       }
