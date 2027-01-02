@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useAppData, toggleFav, toggleLike, reportReview } from "@/lib/store";
 import { aggregateByCourse, EMPTY_AGGREGATE, hotScore } from "@/lib/aggregate";
 import { CourseCard, ReviewCard, showToast } from "@/components/ui";
-import { useInviteNotes, noteAsReview, InviteRedeemInline } from "@/components/invite";
+import { useInviteNotes, noteAsReview } from "@/components/invite";
 
 export default function Home() {
   const data = useAppData();
@@ -85,7 +85,7 @@ export default function Home() {
           onFav={() => { toggleFav(c.id); data.refreshLocal(); }} />
       ))}
       </div>
-      <h2>最新心得</h2>
+      <h2>{invite.allowed ? "最新心得" : "最新評價"}</h2>
       <div className="review-grid">
       {latest.map((item) => (
         <div key={item.r.id}>
@@ -98,14 +98,13 @@ export default function Home() {
             noScore: item.n.sweet == null && item.n.cool == null && (item.n.content ?? null) == null && item.n.push == null,
             adminOnly: item.n.adminOnly === true }} />
           ) : (
-            <ReviewCard r={item.r} locked={!invite.allowed} liked={data.likes.has(item.r.id)} reported={data.reports.has(item.r.id)}
+            <ReviewCard r={item.r} liked={data.likes.has(item.r.id)} reported={data.reports.has(item.r.id)}
               onLike={async () => { await toggleLike(item.r, data.reviews, data.likes.has(item.r.id)); data.refresh(); }}
               onReport={async () => { await reportReview(item.r, data.reviews, "其他"); data.refresh(); showToast("已送出檢舉，謝謝你"); }} />
           )}
         </div>
       ))}
       </div>
-      <InviteRedeemInline invite={invite} />
       <p><Link href="/rankings" style={{ color: "#c2255c", fontWeight: 700 }}>看課程與老師排行榜 →</Link></p>
     </div>
   );

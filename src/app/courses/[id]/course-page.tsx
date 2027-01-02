@@ -9,7 +9,7 @@ import { deptLabel, gradeDistribution, type ExternalScore } from "@/lib/types";
 import { loadExternalScoresForCourse } from "@/lib/externalScores";
 import { aggregateExternalScores } from "@/lib/manualImport";
 import { usePathParam } from "@/lib/routeParam";
-import { useInviteNotes, noteAsReview, InviteRedeemInline } from "@/components/invite";
+import { useInviteNotes, noteAsReview } from "@/components/invite";
 import { ScheduleAddCard } from "@/components/schedule-add";
 import { courseOutlineLinks } from "@/lib/outline";
 
@@ -146,7 +146,7 @@ export default function CoursePage() {
       <p><Link className="btn" href={`/post?course=${encodeURIComponent(course.id)}`}>我也要評分</Link></p>
       </div>
       <div className="detail-main">
-      <h2>評價與心得</h2>
+      <h2>{invite.allowed ? "評價與心得" : "評價"}</h2>
       {feed.length === 0 && <p className="muted">還沒有評價，來當第一個推的人。</p>}
       {feed.slice(0, shown).map((item) => item.kind === "external" ? (
         <ReviewCard key={item.r.id} r={item.r} liked={false} reported={false}
@@ -155,7 +155,7 @@ export default function CoursePage() {
             noScore: item.n.sweet == null && item.n.cool == null && (item.n.content ?? null) == null && item.n.push == null,
             adminOnly: item.n.adminOnly === true }} />
       ) : (
-        <ReviewCard key={item.r.id} r={item.r} locked={!invite.allowed} liked={data.likes.has(item.r.id)} reported={data.reports.has(item.r.id)}
+        <ReviewCard key={item.r.id} r={item.r} liked={data.likes.has(item.r.id)} reported={data.reports.has(item.r.id)}
           onLike={async () => { await toggleLike(item.r, data.reviews, data.likes.has(item.r.id)); data.refresh(); }}
           onReport={async () => {
             const reason = prompt("檢舉原因（人身攻擊／公布個資／不實或灌水／廣告／其他）", "其他");
@@ -163,7 +163,6 @@ export default function CoursePage() {
           }} />
       ))}
       {shown < feed.length && <button className="btn secondary" onClick={() => setShown(shown + PAGE)}>載入更多評價</button>}
-      <InviteRedeemInline invite={invite} />
       </div>
       </div>
     </div>

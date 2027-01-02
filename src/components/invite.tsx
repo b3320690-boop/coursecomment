@@ -10,7 +10,7 @@ import { loadReviewTextsCached, mergeReviewText } from "@/lib/reviewTexts";
  * 邀請碼前台（私人功能，不寫進公開更新說明）：
  * 有邀請權限（管理員/已兌換朋友）時，外部匯入心得（privateNotes 內文）
  * 直接混入原本的評價串/搜尋/首頁，用同一種卡片顯示，看不出差異；
- * 無權限完全不讀、不顯示內文，只在「我的」頁與課程頁評價區留低調入口。
+ * 無權限完全不讀、不顯示內文，畫面上不提示心得存在，只在「我的」頁留兌換入口。
  * 權限最終由 firestore.rules 把關，前端隱藏只是體驗。
  */
 
@@ -125,41 +125,6 @@ function RedeemForm({ access, autoFocus }: { access: InviteAccess; autoFocus?: b
         </button>
       </div>
       {access.error && <p className="small" style={{ color: "#c92a2a", marginTop: 8 }}>{access.error}</p>}
-    </div>
-  );
-}
-
-/**
- * 課程頁評價區下方的小字入口：無權限時低調一行，點擊展開輸入；
- * 權限失效時提示重輸；有權限不顯示（心得已混入評價串）。
- */
-export function InviteRedeemInline({ invite }: { invite: InviteNotes }) {
-  const { access, allowed, loadError } = invite;
-  const [open, setOpen] = useState(false);
-  if (access.status === "loading") return null;
-  if (allowed && !loadError) return null;
-  if (allowed && loadError) {
-    return (
-      <div className="card" style={{ marginTop: 12 }}>
-        <p className="small" style={{ color: "#c92a2a", marginTop: 0 }}>{loadError}</p>
-        <RedeemForm access={access} />
-        <p className="small muted" style={{ marginTop: 8 }}>
-          <button className="text-btn" onClick={() => void access.clearAccess()}>清除邀請權限</button>
-        </p>
-      </div>
-    );
-  }
-  if (!open) {
-    return (
-      <p className="small muted" style={{ marginTop: 12 }}>
-        <button className="text-btn muted" onClick={() => setOpen(true)}>心得內容需邀請碼查看・有邀請碼？輸入解鎖</button>
-      </p>
-    );
-  }
-  return (
-    <div className="card" style={{ marginTop: 12 }}>
-      <p className="small muted" style={{ marginTop: 0 }}>分數公開可看；心得內容需邀請碼，輸入朋友給你的邀請碼即可解鎖。</p>
-      <RedeemForm access={access} autoFocus />
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { countLabel, fmt } from "@/lib/aggregate";
 import { aggregateExternalScores } from "@/lib/manualImport";
 import { toggleLike, reportReview, type AppData } from "@/lib/store";
 import { OutlineLink, ReviewCard, ScoreBadges, showToast } from "@/components/ui";
-import { noteAsReview, InviteRedeemInline, type InviteNotes } from "@/components/invite";
+import { noteAsReview, type InviteNotes } from "@/components/invite";
 import { scheduleLabel } from "@/lib/schedule";
 
 const PAGE = 10;
@@ -84,10 +84,10 @@ export function CourseReviewsDrawer({ section, semester, a, data, invite, isSele
           <OutlineLink semester={semester} courseNo={section.courseNo} />
         </div>
 
-        <h2 style={{ marginTop: 8 }}>評價與心得</h2>
+        <h2 style={{ marginTop: 8 }}>{invite.allowed ? "評價與心得" : "評價"}</h2>
         {feed.length === 0 && (
           <div className="card">
-            <p style={{ marginTop: 0 }}>{ext.count > 0 ? "站內尚無評價心得。" : "尚無評價，來當第一個推的人。"}</p>
+            <p style={{ marginTop: 0 }}>{ext.count > 0 ? "站內尚無評價。" : "尚無評價，來當第一個推的人。"}</p>
             <Link className="btn" href={`/post?course=${encodeURIComponent(courseId)}`}>去評分</Link>
           </div>
         )}
@@ -98,7 +98,7 @@ export function CourseReviewsDrawer({ section, semester, a, data, invite, isSele
               noScore: item.n.sweet == null && item.n.cool == null && (item.n.content ?? null) == null && item.n.push == null,
               adminOnly: item.n.adminOnly === true }} />
         ) : (
-          <ReviewCard key={item.r.id} r={item.r} locked={!invite.allowed} liked={data.likes.has(item.r.id)} reported={data.reports.has(item.r.id)}
+          <ReviewCard key={item.r.id} r={item.r} liked={data.likes.has(item.r.id)} reported={data.reports.has(item.r.id)}
             onLike={async () => { await toggleLike(item.r, data.reviews, data.likes.has(item.r.id)); data.refresh(); }}
             onReport={async () => {
               const reason = prompt("檢舉原因（人身攻擊／公布個資／不實或灌水／廣告／其他）", "其他");
@@ -132,7 +132,6 @@ export function CourseReviewsDrawer({ section, semester, a, data, invite, isSele
             ))}
           </div>
         )}
-        <InviteRedeemInline invite={invite} />
       </aside>
     </div>
   );
