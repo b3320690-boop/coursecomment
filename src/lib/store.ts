@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import type { Course, ExternalScore, Review } from "./types";
+import type { Course, ExternalScore, Review, ReviewText } from "./types";
+import { loadReviewTextsCached, mergeReviewText, reviewHasTextContent, clearReviewTextsCache } from "./reviewTexts";
 import { SAMPLE_COURSES, SAMPLE_REVIEWS } from "./seed";
 import { getDb, firebaseEnabled } from "./firebase";
 import { REPORT_HIDE_THRESHOLD } from "./types";
@@ -208,8 +209,28 @@ export function stripUndefined<T>(value: T): T {
 
 export async function upsertReview(review: Review, all: Review[]): Promise<void> {
   if (firebaseEnabled) {
-    const { doc, setDoc } = await import("firebase/firestore");
-    await setDoc(doc(getDb()!, "reviews", review.id), stripUndefined(review));
+    const { doc, setDoc, deleteDoc } = await import("firebase/firestore");
+    const db = getDb()!;
+    // 心得文字拆到 reviewTexts（邀請碼/管理員可讀）；公開 reviews 只留分數與 hasText，
+    // rules 也禁止公開文件帶文字欄位，避免繞過前端讀到心得。
+    const hasText = reviewHasTextContent(review);
+    const { text, teaching, grading, suitableFor, tags, ...pub } = review;
+    await setDoc(doc(db, "reviews", review.id),
+      stripUndefined({ ...pub, tags: [], hasText: hasText || review.hasText === true }));
+    if (hasText) {
+      const body: ReviewText = stripUndefined({
+        id: review.id, reviewId: review.id, courseId: review.courseId,
+        text, teaching, grading, suitableFor, tags: tags ?? [],
+        ownerUid: review.ownerUid ?? null,
+        createdAt: review.createdAt, updatedAt: review.updatedAt,
+      });
+      const { id: _omit, ...data } = body;
+      await setDoc(doc(db, "reviewTexts", review.id), data);
+    } else if (review.hasText === false) {
+      // 明確清空心得時刪文字文件；hasText 未知（舊資料/未載入）不刪，避免誤刪
+      await deleteDoc(doc(db, "reviewTexts", review.id)).catch(() => {});
+    }
+    clearReviewTextsCache();
     return;
   }
   const next = all.some((r) => r.id === review.id)
@@ -222,6 +243,8 @@ export async function deleteReview(id: string, all: Review[]): Promise<void> {
   if (firebaseEnabled) {
     const { doc, deleteDoc } = await import("firebase/firestore");
     await deleteDoc(doc(getDb()!, "reviews", id));
+    await deleteDoc(doc(getDb()!, "reviewTexts", id)).catch(() => {});
+    clearReviewTextsCache();
     return;
   }
   saveLocalReviews(all.filter((r) => r.id !== id));
@@ -279,6 +302,8 @@ export async function loadAllReviewsForAdmin(): Promise<Review[]> {
   const { collection, getDocs, query, orderBy, limit } = await import("firebase/firestore");
   try {
     const snap = await getDocs(query(collection(getDb()!, "reviews"), orderBy("createdAt", "desc"), limit(5000)));
-    return snap.docs.map((d) => { const r = { ...(d.data() as Review), id: d.id }; return { ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId }; });
+    const texts = new Map((await loadReviewTextsCached().catch(() => [])).map((t) => [t.id, t]));
+    return snap.docs.map((d) => { const r = { ...(d.data() as Review), id: d.id };
+      return mergeReviewText({ ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId }, texts); });
   } catch { return []; }
 }

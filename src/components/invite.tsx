@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useInviteAccess, type InviteAccess } from "@/lib/invite";
 import { loadPrivateNotesCached } from "@/lib/privateNotes";
 import { showToast } from "@/components/ui";
-import type { PrivateNote, Review } from "@/lib/types";
+import type { PrivateNote, Review, ReviewText } from "@/lib/types";
+import { loadReviewTextsCached, mergeReviewText } from "@/lib/reviewTexts";
 
 /**
  * 邀請碼前台（私人功能，不寫進公開更新說明）：
@@ -53,6 +54,9 @@ export interface InviteNotes {
   notesByCourse: Map<string, PrivateNote[]>;
   /** 權限失效（碼停用/過期/被撤銷）時的提示 */
   loadError: string | null;
+  /** 站內評價心得文字（有權限才讀 reviewTexts）；withText 合併進評價卡片 */
+  reviewTextsById: Map<string, ReviewText>;
+  withText: (r: Review) => Review;
 }
 
 /** 有權限才讀外部心得內文（共用快取）；無權限不發任何讀取。 */
@@ -60,11 +64,13 @@ export function useInviteNotes(): InviteNotes {
   const access = useInviteAccess();
   const allowed = access.status === "member" || access.status === "admin";
   const [notes, setNotes] = useState<PrivateNote[]>([]);
+  const [reviewTexts, setReviewTexts] = useState<ReviewText[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!allowed) { setNotes([]); setLoadError(null); return; }
+    if (!allowed) { setNotes([]); setReviewTexts([]); setLoadError(null); return; }
     let cancelled = false;
+    loadReviewTextsCached().then((list) => { if (!cancelled) setReviewTexts(list); }).catch(() => {});
     loadPrivateNotesCached(access.status === "admin" ? "admin" : "invite")
       .then((list) => { if (!cancelled) { setNotes(list); setLoadError(null); } })
       .catch((e) => {
@@ -88,7 +94,10 @@ export function useInviteNotes(): InviteNotes {
     return map;
   }, [notes]);
 
-  return { access, allowed, notes, notesByCourse, loadError };
+  const reviewTextsById = useMemo(
+    () => new Map(reviewTexts.map((t) => [t.id, t])), [reviewTexts]);
+  return { access, allowed, notes, notesByCourse, loadError, reviewTextsById,
+    withText: (r: Review) => mergeReviewText(r, reviewTextsById) };
 }
 
 function RedeemForm({ access, autoFocus }: { access: InviteAccess; autoFocus?: boolean }) {
@@ -143,13 +152,13 @@ export function InviteRedeemInline({ invite }: { invite: InviteNotes }) {
   if (!open) {
     return (
       <p className="small muted" style={{ marginTop: 12 }}>
-        <button className="text-btn muted" onClick={() => setOpen(true)}>有邀請碼？輸入查看完整心得</button>
+        <button className="text-btn muted" onClick={() => setOpen(true)}>心得內容需邀請碼查看・有邀請碼？輸入解鎖</button>
       </p>
     );
   }
   return (
     <div className="card" style={{ marginTop: 12 }}>
-      <p className="small muted" style={{ marginTop: 0 }}>輸入朋友給你的邀請碼，即可看完整心得。</p>
+      <p className="small muted" style={{ marginTop: 0 }}>分數公開可看；心得內容需邀請碼，輸入朋友給你的邀請碼即可解鎖。</p>
       <RedeemForm access={access} autoFocus />
     </div>
   );

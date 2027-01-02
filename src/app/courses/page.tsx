@@ -108,7 +108,8 @@ function AdvancedSearch() {
       {list.slice(0, shown).map((c) => (
         <CourseCard key={c.id} course={c} a={byCourse.get(c.id) ?? EMPTY_AGGREGATE} fav={data.favs.has(c.id)}
           preview={invite.allowed ? (invite.notesByCourse.get(c.id)?.[0]?.text
-            ?? data.reviews.find((r) => r.courseId === c.id && r.status === "published" && r.text)?.text) : undefined}
+            ?? (() => { const r = data.reviews.find((x) => x.courseId === c.id && x.status === "published" && x.hasText);
+              return r ? invite.withText(r).text : undefined; })()) : undefined}
           onFav={() => { toggleFav(c.id); data.refreshLocal(); }} />
       ))}
       </div>

@@ -11,6 +11,7 @@ import { useAuthState } from "@/lib/auth";
 import { findExistingReview } from "@/lib/account";
 import { checkClientRateLimit } from "@/lib/ratelimit";
 import { BackButton } from "@/components/back";
+import { useInviteNotes } from "@/components/invite";
 
 const VALUES = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
 
@@ -72,7 +73,10 @@ function PostForm() {
   // 新增與編輯草稿分開：編輯以評價 id 為鍵，不會被新增草稿覆蓋
   const draftKey = editId ? postEditDraftKey(editId) : POST_NEW_DRAFT_KEY;
 
-  const editing = editId ? data.reviews.find((r) => r.id === editId) : undefined;
+  const invite = useInviteNotes();
+  const editingRaw = editId ? data.reviews.find((r) => r.id === editId) : undefined;
+  // 有邀請/管理員權限時合併心得文字進編輯表單；無權限看不到原文，送出時保留原心得不覆蓋
+  const editing = editingRaw ? invite.withText(editingRaw) : undefined;
 
   useEffect(() => {
     if (data.loading || draftHydrated.current) return;
@@ -219,6 +223,9 @@ function PostForm() {
       text: text.trim() || undefined, teaching: teaching.trim() || undefined,
       grading: grading.trim() || undefined, suitableFor: suitableFor.trim() || undefined,
       tags: tags.split(/[\s,，#]+/).filter(Boolean), checks,
+      // 心得文字存 reviewTexts（邀請碼限定）；無權限編輯且未填文字時保留原心得（hasText 沿用）
+      hasText: (text.trim() || teaching.trim() || grading.trim() || suitableFor.trim() || tags.trim())
+        ? true : (invite.allowed ? false : existing?.hasText),
       status: existing?.status ?? "published",
       likes: existing?.likes ?? 0, reportCount: existing?.reportCount ?? 0,
       deviceId: data.device, ownerUid: ownerUid ?? existing?.ownerUid ?? null, createdAt: existing?.createdAt ?? now, updatedAt: now,

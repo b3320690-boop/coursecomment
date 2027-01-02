@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.6.1";
+export const APP_VERSION = "1.6.2";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,14 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.6.2",
+    date: "2027-01-02",
+    title: "心得內容改為邀請碼查看",
+    items: [
+      "心得內容改為邀請碼查看，分數維持公開：甜／涼／料／推、排行榜與排課照常看得到，心得文字、上課方式、評分方式、適合誰與標籤需輸入邀請碼解鎖（在課程頁、首頁最新心得或「我的」頁輸入）。",
+    ],
+  },
   {
     version: "1.6.1",
     date: "2027-01-02",

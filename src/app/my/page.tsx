@@ -6,12 +6,13 @@ import { useAuthState, signOutUser } from "@/lib/auth";
 import { isMine } from "@/lib/account";
 import { ReviewCard, showToast } from "@/components/ui";
 import { APP_VERSION } from "@/lib/version";
-import { InviteStatusCard } from "@/components/invite";
+import { InviteStatusCard, useInviteNotes } from "@/components/invite";
 
 export default function MyPage() {
   const data = useAppData();
   const auth = useAuthState();
   const uid = auth.user && !auth.user.isAnonymous ? auth.user.uid : null;
+  const invite = useInviteNotes();
   const mine = data.reviews.filter((r) => isMine(r, uid, data.device));
   return (
     <div>
@@ -29,7 +30,7 @@ export default function MyPage() {
             <a href={`/courses/${encodeURIComponent(r.courseId)}/`}><b>{r.courseName}</b>・{r.teacher}</a>
             {r.status === "hidden" && <span className="demo-tag">已被檢舉自動隱藏，待管理員確認</span>}
           </p>
-          <ReviewCard r={r} liked={data.likes.has(r.id)} reported={data.reports.has(r.id)}
+          <ReviewCard r={invite.withText(r)} locked={!invite.allowed} liked={data.likes.has(r.id)} reported={data.reports.has(r.id)}
             onLike={async () => { await toggleLike(r, data.reviews, data.likes.has(r.id)); data.refresh(); }}
             onReport={async () => { await reportReview(r, data.reviews, "其他"); data.refresh(); showToast("已送出檢舉，謝謝你"); }} />
           <p className="row gap">

@@ -22,9 +22,16 @@ service cloud.firestore {
       return d.get('grade', null) == null
         || (d.grade is string && d.grade.size() > 0 && d.grade.size() <= 20);
     }
+    // 心得文字（text/上課方式/評分方式/適合誰/標籤）改存 reviewTexts 邀請限定集合，
+    // 公開 reviews 文件禁止帶文字欄位（分數維持公開、心得需邀請碼）。
+    function noReviewText(d) {
+      return d.get('text', '') == '' && d.get('teaching', '') == ''
+        && d.get('grading', '') == '' && d.get('suitableFor', '') == ''
+        && d.get('tags', []).size() == 0;
+    }
     function validReview(d) {
       return validScore(d.push) && validScore(d.sweet) && validScore(d.easy) && validScore(d.content)
-        && validGrade(d)
+        && validGrade(d) && noReviewText(d)
         && d.status == 'published' && d.reportCount == 0;
     }
 
@@ -39,9 +46,10 @@ service cloud.firestore {
       allow create: if validReview(request.resource.data)
         && (request.resource.data.ownerUid == null
             || (isSignedIn() && request.resource.data.ownerUid == request.auth.uid));
-      allow update: if canContent()
-        // 作者編輯自己的文章（不可改 ownerUid/status/reportCount）
+      allow update: if (canContent() && noReviewText(request.resource.data))
+        // 作者編輯自己的文章（不可改 ownerUid/status/reportCount；文字另存 reviewTexts）
         || (isSignedIn() && resource.data.ownerUid == request.auth.uid
+            && noReviewText(request.resource.data)
             && request.resource.data.ownerUid == resource.data.ownerUid
             && request.resource.data.status == resource.data.status
             && request.resource.data.reportCount == resource.data.reportCount)
@@ -144,6 +152,36 @@ service cloud.firestore {
         || (isInviteMember() && resource.data.get('adminOnly', false) == false);
       allow create, update: if canContent() && validPrivateNote(request.resource.data);
       allow delete: if canContent();
+    }
+
+    // 站內評價心得文字（邀請碼限定）：reviewTexts/{reviewId}。
+    // 讀取：管理員或已兌換邀請碼成員（或作者本人）；未登入/無碼一律拒絕。
+    // 發文免登入：建立時 ownerUid 必須為 null 或本人；不可覆寫他人既有心得
+    // （update 只限管理員或作者本人，ownerUid 不可變更）。
+    function validReviewText(d) {
+      return d.reviewId is string && d.courseId is string
+        && d.get('text', '') is string && d.get('text', '').size() <= 10000
+        && d.get('teaching', '') is string && d.get('teaching', '').size() <= 2000
+        && d.get('grading', '') is string && d.get('grading', '').size() <= 2000
+        && d.get('suitableFor', '') is string && d.get('suitableFor', '').size() <= 500
+        && d.get('tags', []) is list && d.get('tags', []).size() <= 20
+        && d.keys().hasOnly(['reviewId', 'courseId', 'text', 'teaching', 'grading',
+            'suitableFor', 'tags', 'ownerUid', 'createdAt', 'updatedAt']);
+    }
+    match /reviewTexts/{id} {
+      allow read: if canContent() || isInviteMember()
+        || (request.auth != null && resource.data.get('ownerUid', null) == request.auth.uid);
+      allow create: if validReviewText(request.resource.data)
+        && request.resource.data.reviewId == id
+        && (request.resource.data.get('ownerUid', null) == null
+            || (isSignedIn() && request.resource.data.ownerUid == request.auth.uid));
+      allow update: if validReviewText(request.resource.data)
+        && request.resource.data.reviewId == id
+        && (canContent()
+            || (isSignedIn() && resource.data.get('ownerUid', null) == request.auth.uid
+                && request.resource.data.get('ownerUid', null) == resource.data.get('ownerUid', null)));
+      allow delete: if canContent()
+        || (isSignedIn() && resource.data.get('ownerUid', null) == request.auth.uid);
     }
 
     match /reports/{id} {

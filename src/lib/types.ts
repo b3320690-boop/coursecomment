@@ -107,6 +107,9 @@ export interface Review {
   grade?: string; // 修課成績（選填，如 A+、90分）；不計入平均
   identity: "anonymous" | "nickname";
   nickname?: string;
+  /** 公開文件只留此旗標表示有心得文字；文字本體存 reviewTexts（邀請碼/管理員可讀）。
+   * text/teaching/grading/suitableFor/tags 只在有權限讀到 reviewTexts 後合併進來顯示。 */
+  hasText?: boolean;
   text?: string;
   teaching?: string;
   grading?: string;
@@ -119,6 +122,22 @@ export interface Review {
   deviceId: string;
   ownerUid?: string | null; // 登入後認領/發文時寫入；未登入為 null，以 deviceId 認定
   isDemo?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** 站內評價心得文字（邀請碼限定）：reviewTexts/{reviewId}。
+ * 公開 reviews 只存分數與 hasText；此集合 rules 限定管理員或邀請成員讀取。 */
+export interface ReviewText {
+  id: string; // = reviewId
+  reviewId: string;
+  courseId: string;
+  text?: string;
+  teaching?: string;
+  grading?: string;
+  suitableFor?: string;
+  tags: string[];
+  ownerUid?: string | null;
   createdAt: number;
   updatedAt: number;
 }

@@ -43,7 +43,7 @@ export function CourseReviewsDrawer({ section, semester, a, data, invite, isSele
   const ext = aggregateExternalScores(external);
   const externalNotes = invite.allowed ? (invite.notesByCourse.get(courseId) ?? []) : [];
   const feed = [
-    ...reviews.map((r) => ({ kind: "site" as const, r, at: r.createdAt })),
+    ...reviews.map((r) => ({ kind: "site" as const, r: invite.withText(r), at: r.createdAt })),
     ...externalNotes.map((n) => ({ kind: "external" as const, n, r: noteAsReview(n), at: n.createdAt })),
   ].sort((x, y) => y.at - x.at);
 
@@ -98,7 +98,7 @@ export function CourseReviewsDrawer({ section, semester, a, data, invite, isSele
               noScore: item.n.sweet == null && item.n.cool == null && (item.n.content ?? null) == null && item.n.push == null,
               adminOnly: item.n.adminOnly === true }} />
         ) : (
-          <ReviewCard key={item.r.id} r={item.r} liked={data.likes.has(item.r.id)} reported={data.reports.has(item.r.id)}
+          <ReviewCard key={item.r.id} r={item.r} locked={!invite.allowed} liked={data.likes.has(item.r.id)} reported={data.reports.has(item.r.id)}
             onLike={async () => { await toggleLike(item.r, data.reviews, data.likes.has(item.r.id)); data.refresh(); }}
             onReport={async () => {
               const reason = prompt("檢舉原因（人身攻擊／公布個資／不實或灌水／廣告／其他）", "其他");

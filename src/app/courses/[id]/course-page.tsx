@@ -29,7 +29,7 @@ export default function CoursePage() {
     .filter((r) => r.courseId === courseId && r.status === "published")
     .sort((a, b) => b.createdAt - a.createdAt);
   const feed = [
-    ...reviews.map((r) => ({ kind: "site" as const, r, at: r.createdAt })),
+    ...reviews.map((r) => ({ kind: "site" as const, r: invite.withText(r), at: r.createdAt })),
     ...externalNotes.map((n) => ({ kind: "external" as const, n, r: noteAsReview(n), at: n.createdAt })),
   ].sort((a, b) => b.at - a.at);
   const [external, setExternal] = useState<ExternalScore[]>([]);
@@ -155,7 +155,7 @@ export default function CoursePage() {
             noScore: item.n.sweet == null && item.n.cool == null && (item.n.content ?? null) == null && item.n.push == null,
             adminOnly: item.n.adminOnly === true }} />
       ) : (
-        <ReviewCard key={item.r.id} r={item.r} liked={data.likes.has(item.r.id)} reported={data.reports.has(item.r.id)}
+        <ReviewCard key={item.r.id} r={item.r} locked={!invite.allowed} liked={data.likes.has(item.r.id)} reported={data.reports.has(item.r.id)}
           onLike={async () => { await toggleLike(item.r, data.reviews, data.likes.has(item.r.id)); data.refresh(); }}
           onReport={async () => {
             const reason = prompt("檢舉原因（人身攻擊／公布個資／不實或灌水／廣告／其他）", "其他");

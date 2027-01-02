@@ -122,8 +122,10 @@ const CHECK_LABELS: [keyof Review["checks"], string][] = [
   ["homework", "作業"], ["report", "報告"], ["exam", "考試"], ["attendance", "點名"], ["group", "小組"],
 ];
 
-export function ReviewCard({ r, liked, reported, onLike, onReport, source }: {
+export function ReviewCard({ r, liked, reported, onLike, onReport, source, locked }: {
   r: Review; liked: boolean; reported: boolean; onLike: () => void; onReport: () => void;
+  /** 無邀請碼：有心得文字但不顯示，改鎖定提示（分數照常） */
+  locked?: boolean;
   /** 外部匯入心得（邀請限定）：同卡片樣式混入評價串，只多一行來源小字、無按讚檢舉 */
   source?: { label: string; url?: string; semester?: string; noScore?: boolean; adminOnly?: boolean };
 }) {
@@ -156,6 +158,9 @@ export function ReviewCard({ r, liked, reported, onLike, onReport, source }: {
           <span className="badge">修課成績 {r.grade}</span>
         )}
       </div>
+      {locked && r.hasText && !r.text && (
+        <p className="small muted">🔒 心得內容需邀請碼查看（分數公開）</p>
+      )}
       {r.text && <p>{r.text}</p>}
       {r.teaching && <p className="small"><b>上課方式：</b>{r.teaching}</p>}
       {r.grading && <p className="small"><b>評分方式：</b>{r.grading}</p>}

@@ -5,6 +5,7 @@ import { useAuthState } from "./auth";
 import { loadAdminProfile } from "./account";
 import type { InviteCode, InviteMember } from "./types";
 import { clearPrivateNotesCache } from "./privateNotes";
+import { clearReviewTextsCache } from "./reviewTexts";
 
 /**
  * 邀請碼（朋友限定看課程評論 privateNotes 內文）。
@@ -124,6 +125,7 @@ export function useInviteAccess(): InviteAccess {
   const clearAccess = useCallback(async () => {
     localStorage.removeItem(LS_REMEMBERED);
     clearPrivateNotesCache();
+    clearReviewTextsCache();
     setCode(null);
     if (!firebaseEnabled) {
       localStorage.removeItem(LS_MEMBER);
