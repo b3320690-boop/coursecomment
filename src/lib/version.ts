@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.6.1";
+export const APP_VERSION = "1.7.0";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,15 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.7.0",
+    date: "2027-01-02",
+    title: "排行榜篩選與完整顯示",
+    items: [
+      "排行榜新增篩選：搜尋課名／老師、系所輸入篩選、必修／選修、推分門檻與最低評價筆數（預設至少 3 筆，可調整），並可依推分、筆數、甜、涼、料排序；課程榜與老師榜都適用。",
+      "排行榜不再只顯示前 50 名：符合條件的全部都會列出，可分批載入或一次顯示全部，並標示篩選後總數。",
+    ],
+  },
   {
     version: "1.6.1",
     date: "2027-01-02",

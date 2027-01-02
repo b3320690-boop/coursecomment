@@ -246,3 +246,14 @@ summary { font-weight: 700; cursor: pointer; }
   25%, 75% { box-shadow: 0 0 0 4px rgba(230, 119, 0, 0.55); }
 }
 .card-flash { animation: card-flash-anim 0.9s ease-in-out 2; }
+
+/* ===== 排行榜篩選與分頁載入 ===== */
+.rank-filters { margin-top: 10px; }
+.rank-filters summary { color: #c2255c; }
+.rank-filters label { margin-top: 10px; }
+.rank-clear { margin-top: 12px; padding: 9px 16px; font-size: 15px; }
+.rank-count { margin: 4px 0 10px; font-weight: 700; }
+.rank-load-more { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+@media (min-width: 1024px) {
+  .rank-filters .grid2 { grid-template-columns: repeat(4, 1fr); }
+}
