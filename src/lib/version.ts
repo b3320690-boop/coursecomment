@@ -3,7 +3,7 @@
  * 之後每次改版：更新 APP_VERSION，並在 CHANGELOG 最前面加一筆。
  * 頁尾、「我的」頁與 /changelog 頁都讀這裡，不用改其他檔案。
  */
-export const APP_VERSION = "1.6.0";
+export const APP_VERSION = "1.6.1";
 
 export type ChangelogEntry = {
   version: string;
@@ -13,6 +13,14 @@ export type ChangelogEntry = {
 };
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.6.1",
+    date: "2027-01-02",
+    title: "排行榜與平均涵蓋全部評價",
+    items: [
+      "外部參考分數已超過 600 筆，舊的讀取上限會讓排行榜與課程平均只算到最新一部分；本次把站內評價、外部參考分數與心得的讀取上限都提高，排行榜、老師綜合分、課程平均與筆數都涵蓋全部評價，不再被截斷。",
+    ],
+  },
   {
     version: "1.6.0",
     date: "2027-01-02",

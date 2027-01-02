@@ -100,7 +100,7 @@ async function loadRemoteData(): Promise<RemoteData> {
         collection(db, "reviews"),
         where("status", "==", "published"),
         orderBy("createdAt", "desc"),
-        limit(500),
+        limit(5000), // 上限拉高避免評價成長後排行榜/平均被截斷（以實際回傳數計讀取）
       ));
       reviews = snap.docs.map((d) => { const r = { ...(d.data() as Review), id: d.id }; return { ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId }; });
     } else {
@@ -278,7 +278,7 @@ export async function loadAllReviewsForAdmin(): Promise<Review[]> {
   if (!firebaseEnabled) return read<Review[]>(LS.reviews, SAMPLE_REVIEWS).map((r) => ({ ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId }));
   const { collection, getDocs, query, orderBy, limit } = await import("firebase/firestore");
   try {
-    const snap = await getDocs(query(collection(getDb()!, "reviews"), orderBy("createdAt", "desc"), limit(500)));
+    const snap = await getDocs(query(collection(getDb()!, "reviews"), orderBy("createdAt", "desc"), limit(5000)));
     return snap.docs.map((d) => { const r = { ...(d.data() as Review), id: d.id }; return { ...r, courseId: resolveCourseId(r.courseId) ?? r.courseId }; });
   } catch { return []; }
 }

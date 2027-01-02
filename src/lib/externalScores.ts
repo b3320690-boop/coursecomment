@@ -11,6 +11,10 @@ import { ensureCourseAliases, resolveCourseId, courseIdVariants } from "./catalo
  * Firestore: externalScores 集合；未設定 Firebase 時用 localStorage 示範。
  */
 const LS_KEY = "hkt-external-scores-v1";
+/** 讀取上限：active 已逾 600 筆，舊上限 500 會截斷排行榜/平均；
+ * Firestore 以實際回傳文件數計讀取，拉高上限不增加現有讀取量，
+ * 只是預留成長空間（接近上限時再改分頁或聚合快照）。 */
+const READ_LIMIT = 5000;
 
 function readLocal(): ExternalScore[] {
   try {
@@ -29,7 +33,7 @@ export async function loadExternalScores(): Promise<ExternalScore[]> {
   if (!firebaseEnabled) return norm(readLocal()).sort((a, b) => b.createdAt - a.createdAt);
   const { collection, getDocs, query, orderBy, limit } = await import("firebase/firestore");
   const snap = await getDocs(
-    query(collection(getDb()!, "externalScores"), orderBy("createdAt", "desc"), limit(500))
+    query(collection(getDb()!, "externalScores"), orderBy("createdAt", "desc"), limit(READ_LIMIT))
   );
   return norm(snap.docs.map((d) => ({ ...(d.data() as ExternalScore), id: d.id })));
 }
@@ -47,7 +51,7 @@ export async function loadActiveExternalScores(): Promise<ExternalScore[]> {
     collection(getDb()!, "externalScores"),
     where("status", "==", "active"),
     orderBy("createdAt", "desc"),
-    limit(500)
+    limit(READ_LIMIT)
   ));
   return norm(snap.docs.map((d) => ({ ...(d.data() as ExternalScore), id: d.id })));
 }

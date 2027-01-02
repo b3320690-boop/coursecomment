@@ -12,6 +12,9 @@ import { ensureCourseAliases, resolveCourseId, courseIdVariants } from "./catalo
  * 未設定 Firebase 時用 localStorage 示範。
  */
 const LS_KEY = "hkt-private-notes-v1";
+/** 讀取上限：心得已逾 1,100 筆，舊上限 1,000 會截斷邀請/後台清單與匯入去重；
+ * 以實際回傳文件數計讀取，拉高上限不增加現有讀取量。 */
+const READ_LIMIT = 5000;
 
 function readLocal(): PrivateNote[] {
   try {
@@ -41,13 +44,13 @@ export async function loadPrivateNotes(scope: "admin" | "invite" = "admin"): Pro
   const db = getDb()!;
   if (scope === "invite") {
     const snap = await getDocs(query(
-      collection(db, "privateNotes"), where("adminOnly", "==", false), limit(1000)
+      collection(db, "privateNotes"), where("adminOnly", "==", false), limit(READ_LIMIT)
     ));
     return norm(snap.docs.map((d) => ({ ...(d.data() as PrivateNote), id: d.id })))
       .sort((a, b) => b.createdAt - a.createdAt);
   }
   const snap = await getDocs(
-    query(collection(db, "privateNotes"), orderBy("createdAt", "desc"), limit(1000))
+    query(collection(db, "privateNotes"), orderBy("createdAt", "desc"), limit(READ_LIMIT))
   );
   const list = snap.docs.map((d) => ({ ...(d.data() as PrivateNote), id: d.id }));
   const missing = list.filter((n) => n.adminOnly === undefined);
